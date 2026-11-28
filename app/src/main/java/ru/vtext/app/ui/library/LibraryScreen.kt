@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -168,6 +170,7 @@ fun LibraryScreen(
         if (cloudChanges > 0) viewModel.refresh()
     }
     val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
     var pendingDelete by remember { mutableStateOf<Book?>(null) }
     var pendingImport by remember { mutableStateOf<List<Uri>?>(null) }
     var pendingAudio by remember { mutableStateOf<List<Uri>?>(null) }
@@ -199,6 +202,14 @@ fun LibraryScreen(
         val error = state.error ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(error)
         viewModel.dismissError()
+    }
+
+    // Начался импорт — поднимаем список к строке-заглушке, даже если пользователь
+    // пролистал библиотеку в середину.
+    LaunchedEffect(state.imports.isNotEmpty()) {
+        if (state.imports.isNotEmpty() && listState.firstVisibleItemIndex > 0) {
+            listState.animateScrollToItem(0)
+        }
     }
 
     Scaffold(
@@ -266,9 +277,9 @@ fun LibraryScreen(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val cloudSyncing = cloudStates.values.any { it.syncing }
                 when {
-                    state.loading && state.books.isEmpty() ->
+                    state.loading && state.books.isEmpty() && state.imports.isEmpty() ->
                         CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    state.books.isEmpty() && cloudSyncing ->
+                    state.books.isEmpty() && cloudSyncing && state.imports.isEmpty() ->
                         Column(
                             modifier = Modifier.align(Alignment.Center),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -281,11 +292,11 @@ fun LibraryScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    state.books.isEmpty() -> EmptyLibrary(
+                    state.books.isEmpty() && state.imports.isEmpty() -> EmptyLibrary(
                         modifier = Modifier.align(Alignment.Center).padding(32.dp),
                         onAdd = { showAddSheet = true },
                     )
-                    state.visibleBooks.isEmpty() -> NoResults(
+                    state.visibleBooks.isEmpty() && state.imports.isEmpty() -> NoResults(
                         query = state.query,
                         filter = state.filter,
                         onReset = {
@@ -300,6 +311,7 @@ fun LibraryScreen(
                         selected = state.selected.takeIf { state.selecting },
                         preparing = state.preparing,
                         imports = state.imports,
+                        listState = listState,
                         onOpen = { id ->
                             val target = state.visibleBooks.firstOrNull { it.id == id }
                             viewModel.markOpened(id)
@@ -1037,12 +1049,14 @@ private fun BookList(
     selected: Set<String>?,
     preparing: Map<String, Int> = emptyMap(),
     imports: List<ImportTask> = emptyList(),
+    listState: LazyListState = rememberLazyListState(),
     onOpen: (String) -> Unit,
     onLongPress: (Book) -> Unit,
     onToggleSelection: (String) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
