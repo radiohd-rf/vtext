@@ -47,7 +47,13 @@ class PdfParser : BookParser {
 
                 // Основной путь: KitePDF даёт готовые абзацы и кегли,
                 // по ним возвращаем буквицы на место. PDFBox — запасной.
-                val kite = runCatching { kitePages(file, preset, onProgress) }.getOrNull()
+                // KitePDF читает весь файл в память: на больших PDF это OOM,
+                // поэтому крупные файлы сразу отдаём PDFBox.
+                val kite = if (file.length() <= KITE_MAX_BYTES) {
+                    runCatching { kitePages(file, preset, onProgress) }.getOrNull()
+                } else {
+                    null
+                }
                 val pageTexts = kite?.map { it.text }
                     ?: run {
                         val pageCount = document.numberOfPages
@@ -714,6 +720,8 @@ class PdfParser : BookParser {
         const val MAX_IMAGE_SIDE = 1600
         const val MAX_IMAGES_PER_PAGE = 8
         const val MAX_IMAGES_PER_BOOK = 600
+        /** Выше этого размера KitePDF читает файл целиком в память — пропускаем. */
+        const val KITE_MAX_BYTES = 40L * 1024 * 1024
         const val MAX_FORM_DEPTH = 4
         const val TITLE_PAGE_LIMIT = 2
         val TITLE_PLACEHOLDERS = setOf("untitled", "без названия", "unknown")

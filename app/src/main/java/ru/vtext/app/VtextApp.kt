@@ -31,6 +31,7 @@ class VtextApp : Application() {
         PdfBoxSetup.attach(this)
         container = AppContainer(this)
         appScope.launch {
+            runCatching { container.repository.cleanupOrphans() }
             // Одноразовая уборка встроенных книг прежних версий: не держим
             // главный поток на старте.
             runCatching { container.audioRepository.removeLegacySeededBooks { bookId ->

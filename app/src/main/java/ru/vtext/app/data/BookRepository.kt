@@ -62,6 +62,22 @@ class BookRepository(private val context: Context) {
     }
     private val parseLocks = ConcurrentHashMap<String, Mutex>()
 
+    /**
+     * Убирает папки без `meta.json` — следы прерванного импорта (например, процесс
+     * упал на большом PDF). Свежие папки не трогаем: импорт мог идти прямо сейчас.
+     */
+    suspend fun cleanupOrphans(): Int = withContext(Dispatchers.IO) {
+        val cutoff = System.currentTimeMillis() - 10 * 60 * 1000
+        var removed = 0
+        root.listFiles()?.forEach { dir ->
+            if (!dir.isDirectory) return@forEach
+            if (File(dir, "meta.json").isFile) return@forEach
+            if (dir.lastModified() > cutoff) return@forEach
+            if (dir.deleteRecursively()) removed++
+        }
+        removed
+    }
+
     suspend fun listBooks(): List<Book> = withContext(Dispatchers.IO) {
         root.listFiles()
             ?.mapNotNull { dir -> readMeta(dir) }
