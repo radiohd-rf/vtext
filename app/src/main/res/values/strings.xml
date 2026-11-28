@@ -215,6 +215,7 @@
     <string name="cloud_failed_count"> · не удалось: %1$d</string>
     <string name="cloud_syncing_library">Обновление библиотеки…</string>
     <string name="reader_parsing">Подготовка книги…</string>
+    <string name="reader_no_text">Файл не содержит читаемого текста</string>
     <string name="voices_empty">Системные голоса ещё загружаются…</string>
     <string name="reading_progress">%1$d%% от всей книги</string>
     <string name="reader_percent_short">%1$d%%</string>

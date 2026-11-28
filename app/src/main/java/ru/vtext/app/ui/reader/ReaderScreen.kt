@@ -812,6 +812,8 @@ fun ReaderScreen(
                         modifier = Modifier.padding(24.dp),
                         color = colors.muted,
                     )
+                    // Текста нет: страницу не рисуем, по центру — сообщение.
+                    state.noText -> Box(Modifier.fillMaxSize())
                     style.scrollMode -> Box(
                         Modifier
                             .fillMaxSize()
@@ -906,30 +908,22 @@ fun ReaderScreen(
                 }
             }
 
-            // PDF без читаемого текста: вместо пустой страницы предлагаем оригинал.
-            if (!state.loading && state.noText && state.hasPdfSource) {
-                Button(
-                    onClick = {
-                        val page = state.book?.chapters
-                            ?.getOrNull(state.chapterIndex)?.page ?: -1
-                        onOpenPdf(page)
-                    },
+            // PDF без читаемого текста: сообщение по центру страницы.
+            if (!state.loading && state.noText) {
+                Text(
+                    text = stringResource(R.string.reader_no_text),
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(24.dp),
-                ) {
-                    Icon(
-                        Icons.Filled.PictureAsPdf,
-                        contentDescription = null,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.pdf_original))
-                }
+                        .padding(horizontal = 32.dp),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = colors.muted,
+                    textAlign = TextAlign.Center,
+                )
             }
 
             // Процент книги под текстом: виден, когда панели скрыты.
             // Стоит по центру нижнего поля — одинаково от текста и от края.
-            if (!uiVisible && !state.loading && state.book != null) {
+            if (!uiVisible && !state.loading && state.book != null && !state.noText) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1057,6 +1051,7 @@ fun ReaderScreen(
                     } else {
                         null
                     },
+                    noText = state.noText && state.hasPdfSource,
                     onSeek = onSeek,
                     onToc = { showToc = true },
                     onAppearance = { showSettings = true },
@@ -1066,6 +1061,11 @@ fun ReaderScreen(
                         showAnnotations = true
                     },
                     onListen = { onListen(state.chapterIndex, state.segmentIndex) },
+                    onOpenPdf = {
+                        val page = state.book?.chapters
+                            ?.getOrNull(state.chapterIndex)?.page ?: -1
+                        onOpenPdf(page)
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .onSizeChanged { footerHeightPx = it.height },
@@ -1946,12 +1946,14 @@ private fun ReaderFooter(
     chapterTitle: String?,
     percent: Int,
     pagesLeft: Int?,
+    noText: Boolean = false,
     onSeek: (Float) -> Unit,
     onToc: () -> Unit,
     onAppearance: () -> Unit,
     onBookmarks: () -> Unit,
     onAnnotations: () -> Unit,
     onListen: () -> Unit,
+    onOpenPdf: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1964,6 +1966,21 @@ private fun ReaderFooter(
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
         HorizontalDivider(color = colors.outlineVariant)
+        if (noText) {
+            // Скан без текста: вместо главы, таймлайна и процентов — оригинал.
+            if (onOpenPdf != null) {
+                Button(
+                    onClick = onOpenPdf,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                ) {
+                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.pdf_original))
+                }
+            }
+        } else {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2088,6 +2105,7 @@ private fun ReaderFooter(
                 .padding(top = 10.dp),
             textAlign = TextAlign.Center,
         )
+        }
         Spacer(Modifier.height(16.dp))
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides COMPACT_ACTION_SIZE) {
             Row(
