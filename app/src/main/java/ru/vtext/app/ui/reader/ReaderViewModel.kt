@@ -119,6 +119,8 @@ data class ReaderUiState(
     val positionIndex: Int = 0,
     /** Стихи: строки идут отдельными абзацами, между ними нужен меньший отступ. */
     val verse: Boolean = false,
+    /** У PDF-книги есть исходный файл — можно открыть «Оригинал». */
+    val hasPdfSource: Boolean = false,
     /** Индекс примечаний книги (глава «Примечания»). */
     val notes: BookNotes? = null,
     val error: String? = null,
@@ -183,6 +185,8 @@ class ReaderViewModel(
                 annotations = annotationStore.list(bookId),
                 positionIndex = startIndex,
                 verse = verse,
+                hasPdfSource = book.format == ru.vtext.app.domain.model.BookFormat.PDF &&
+                    java.io.File(repository.bookDir(bookId), "source.pdf").isFile,
                 notes = BookNotes.parse(book),
             )
         }

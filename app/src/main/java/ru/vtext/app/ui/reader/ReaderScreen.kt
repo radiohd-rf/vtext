@@ -999,7 +999,9 @@ fun ReaderScreen(
                             }
                         },
                         actions = {
-                            if (state.book?.format == ru.vtext.app.domain.model.BookFormat.PDF) {
+                            if (state.book?.format == ru.vtext.app.domain.model.BookFormat.PDF &&
+                                state.hasPdfSource
+                            ) {
                                 IconButton(onClick = {
                                     val page = state.book?.chapters
                                         ?.getOrNull(state.chapterIndex)?.page ?: -1
