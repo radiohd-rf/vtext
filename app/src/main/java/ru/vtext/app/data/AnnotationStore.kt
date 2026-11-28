@@ -31,6 +31,8 @@ data class Annotation(
     val text: String,
     val note: String = "",
     val createdAt: Long,
+    /** Страница оригинала PDF; -1 — обычная пометка к тексту. */
+    val page: Int = -1,
 )
 
 /** Цитаты и заметки по книгам. */
@@ -55,6 +57,7 @@ class AnnotationStore(context: Context) {
                     text = item.optString("text", ""),
                     note = item.optString("note", ""),
                     createdAt = item.optLong("createdAt", 0L),
+                    page = item.optInt("page", -1),
                 )
             }.sortedWith(compareBy({ it.chapterIndex }, { it.startSegment }, { it.startOffset }))
         }.getOrDefault(emptyList())
@@ -101,6 +104,7 @@ class AnnotationStore(context: Context) {
                     put("text", annotation.text)
                     put("note", annotation.note)
                     put("createdAt", annotation.createdAt)
+                    if (annotation.page >= 0) put("page", annotation.page)
                 },
             )
         }

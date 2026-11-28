@@ -152,6 +152,7 @@ fun LibraryScreen(
             audioProgress = container.audioProgress,
             bookFlags = container.bookFlags,
             annotations = container.annotations,
+            pdfNotes = container.pdfNotes,
         ),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()

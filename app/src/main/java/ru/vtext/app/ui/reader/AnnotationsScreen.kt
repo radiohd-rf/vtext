@@ -169,6 +169,14 @@ private fun AnnotationRow(
                 .padding(bottom = 12.dp),
         ) {
             // Сверху — выделенный текст, под ним — заметка пользователя.
+            if (annotation.page >= 0) {
+                Text(
+                    text = stringResource(R.string.pdf_page_number, annotation.page + 1),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
             Text(
                 text = annotation.text,
                 style = MaterialTheme.typography.bodyLarge,

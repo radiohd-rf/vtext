@@ -164,6 +164,8 @@ fun ReaderScreen(
     onBack: () -> Unit,
     onListen: (chapterIndex: Int, segmentIndex: Int) -> Unit,
     onOpenPdf: (page: Int) -> Unit,
+    jumpTo: Pair<Int, Int>? = null,
+    onJumpConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as VtextApp).container
@@ -194,6 +196,10 @@ fun ReaderScreen(
     var selection by remember { mutableStateOf<ReaderSelection?>(null) }
     var showAnnotations by remember { mutableStateOf(false) }
     var annotationsTab by remember { mutableStateOf(AnnotationKind.QUOTE) }
+    // Пометки оригинала PDF живут отдельно, но показываются в общих списках.
+    var pdfNotes by remember(bookId) {
+        mutableStateOf(container.pdfNotes.list(bookId))
+    }
     var noteDraft by remember { mutableStateOf<NoteDraft?>(null) }
     val blockRegistry = remember { BlockRegistry() }
     val selectionAnchors = remember { SelectionAnchors() }
@@ -310,6 +316,15 @@ fun ReaderScreen(
             anchorSegment = 0
             anchorOffset = 0
             pagingGeneration += 1
+        }
+    }
+
+    // Переход из списка пометок оригинала (экран PDF вернул нас сюда).
+    LaunchedEffect(jumpTo, state.loading) {
+        val target = jumpTo ?: return@LaunchedEffect
+        if (!state.loading) {
+            goToPlace(target.first, target.second, 0)
+            onJumpConsumed()
         }
     }
 
@@ -1055,8 +1070,12 @@ fun ReaderScreen(
                     onSeek = onSeek,
                     onToc = { showToc = true },
                     onAppearance = { showSettings = true },
-                    onBookmarks = { showBookmarks = true },
+                    onBookmarks = {
+                        pdfNotes = container.pdfNotes.list(bookId)
+                        showBookmarks = true
+                    },
                     onAnnotations = {
+                        pdfNotes = container.pdfNotes.list(bookId)
                         annotationsTab = AnnotationKind.QUOTE
                         showAnnotations = true
                     },
@@ -1123,15 +1142,39 @@ fun ReaderScreen(
             val alreadyBookmarked = state.bookmarks.any {
                 it.chapterIndex == state.chapterIndex && it.segmentIndex == bookmarkSegment
             }
+            // Закладки оригинала PDF показываем в общем списке.
+            val pdfBookmarks = pdfNotes
+                .filter { it.kind == ru.vtext.app.ui.pdf.PdfNoteKind.BOOKMARK }
+                .map { note ->
+                    Bookmark(
+                        id = note.id,
+                        chapterIndex = -1,
+                        segmentIndex = 0,
+                        label = stringResource(R.string.pdf_page_number, note.page + 1),
+                        createdAt = note.createdAt,
+                        page = note.page,
+                    )
+                }
             ReaderBookmarksSheet(
-                bookmarks = state.bookmarks,
+                bookmarks = state.bookmarks + pdfBookmarks,
                 alreadyBookmarked = alreadyBookmarked,
                 onAdd = { viewModel.addBookmark(currentItem) },
                 onOpen = { bookmark ->
                     showBookmarks = false
-                    goToPlace(bookmark.chapterIndex, bookmark.segmentIndex, 0)
+                    if (bookmark.page >= 0) {
+                        onOpenPdf(bookmark.page)
+                    } else {
+                        goToPlace(bookmark.chapterIndex, bookmark.segmentIndex, 0)
+                    }
                 },
-                onDelete = viewModel::removeBookmark,
+                onDelete = { id ->
+                    val pdfMark = pdfBookmarks.firstOrNull { it.id == id }
+                    if (pdfMark != null) {
+                        pdfNotes = container.pdfNotes.remove(bookId, id)
+                    } else {
+                        viewModel.removeBookmark(id)
+                    }
+                },
                 onDismiss = { showBookmarks = false },
             )
         }
@@ -1145,19 +1188,50 @@ fun ReaderScreen(
         }
 
         if (showAnnotations) {
+            val pdfAnnotations = pdfNotes
+                .filter { it.kind != ru.vtext.app.ui.pdf.PdfNoteKind.BOOKMARK }
+                .map { note ->
+                    Annotation(
+                        id = note.id,
+                        kind = if (note.kind == ru.vtext.app.ui.pdf.PdfNoteKind.NOTE) {
+                            AnnotationKind.NOTE
+                        } else {
+                            AnnotationKind.QUOTE
+                        },
+                        chapterIndex = -1,
+                        startSegment = 0,
+                        startOffset = 0,
+                        endSegment = 0,
+                        endOffset = 0,
+                        text = note.text,
+                        note = note.note,
+                        createdAt = note.createdAt,
+                        page = note.page,
+                    )
+                }
             AnnotationsScreen(
-                annotations = state.annotations,
+                annotations = state.annotations + pdfAnnotations,
                 initialTab = annotationsTab,
                 onBack = { showAnnotations = false },
                 onOpen = { annotation ->
                     showAnnotations = false
-                    goToPlace(
-                        annotation.chapterIndex,
-                        annotation.startSegment,
-                        annotation.startOffset,
-                    )
+                    if (annotation.page >= 0) {
+                        onOpenPdf(annotation.page)
+                    } else {
+                        goToPlace(
+                            annotation.chapterIndex,
+                            annotation.startSegment,
+                            annotation.startOffset,
+                        )
+                    }
                 },
-                onDelete = { viewModel.removeAnnotation(it.id) },
+                onDelete = { annotation ->
+                    if (annotation.page >= 0) {
+                        pdfNotes = container.pdfNotes.remove(bookId, annotation.id)
+                    } else {
+                        viewModel.removeAnnotation(annotation.id)
+                    }
+                },
             )
         }
 

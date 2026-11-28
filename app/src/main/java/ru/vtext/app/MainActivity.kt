@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -98,6 +99,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
     val navController = rememberNavController()
+    // Переход из оригинала PDF к месту в тексте: запоминаем позицию,
+    // возвращаемся в уже открытую читалку, она применяет её после загрузки.
+    var readerJump by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
     LaunchedEffect(pendingBookId) {
         val bookId = pendingBookId ?: return@LaunchedEffect
@@ -127,6 +131,8 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
                 onListen = { chapter, segment ->
                     navController.navigate("book/$bookId?chapter=$chapter&segment=$segment")
                 },
+                jumpTo = readerJump,
+                onJumpConsumed = { readerJump = null },
             )
         }
         composable(
@@ -142,6 +148,10 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
                 bookId = bookId,
                 startPage = page,
                 onBack = { navController.popBackStack() },
+                onOpenText = { chapter, segment ->
+                    readerJump = chapter to segment
+                    navController.popBackStack()
+                },
             )
         }
         composable(

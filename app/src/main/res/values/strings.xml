@@ -181,6 +181,12 @@
     <string name="pdf_zoom_locked_hint">Масштаб и сдвиг по горизонтали зафиксированы — нажмите замок, чтобы менять</string>
     <string name="pdf_zoom_unlocked_hint">Масштаб и сдвиг по горизонтали можно менять</string>
     <string name="pdf_open_error">Не удалось открыть PDF</string>
+    <string name="pdf_page_number">Стр. %1$d</string>
+    <string name="pdf_bookmark_add">Поставить закладку</string>
+    <string name="pdf_bookmark_remove">Снять закладку</string>
+    <string name="pdf_notes_action">Пометки</string>
+    <string name="pdf_notes_empty">Здесь появятся цитаты, заметки и закладки из текста и оригинала</string>
+    <string name="pdf_chapter_label">Глава %1$d</string>
     <string name="update_prompt_title">Доступно обновление</string>
     <string name="update_prompt_text">Версия %1$s, размер %2$s. Скачать и установить сейчас?</string>
     <string name="update_prompt_text_no_size">Версия %1$s. Скачать и установить сейчас?</string>

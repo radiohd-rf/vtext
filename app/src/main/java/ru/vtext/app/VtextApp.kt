@@ -59,6 +59,7 @@ class AppContainer(application: Application) {
     val bookSettings = ru.vtext.app.data.BookSettingsStore(application)
     val bookmarks = ru.vtext.app.data.BookmarkStore(application)
     val annotations = ru.vtext.app.data.AnnotationStore(application)
+    val pdfNotes = ru.vtext.app.ui.pdf.PdfNotesStore(application)
     val bookFlags = ru.vtext.app.data.BookFlagsStore(application)
 
     // Тяжёлые части поднимаем по требованию: TTS-движок создаёт TextToSpeech,

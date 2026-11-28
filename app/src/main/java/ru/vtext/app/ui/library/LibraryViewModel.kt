@@ -117,6 +117,7 @@ class LibraryViewModel(
     private val audioProgress: AudioProgressStore,
     private val bookFlagsStore: BookFlagsStore,
     private val annotationStore: AnnotationStore,
+    private val pdfNotesStore: ru.vtext.app.ui.pdf.PdfNotesStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -318,6 +319,7 @@ class LibraryViewModel(
         playback.clearIfBook(bookId)
         bookFlagsStore.clear(bookId)
         annotationStore.clear(bookId)
+        pdfNotesStore.clear(bookId)
     }
 
     /** Открытие книги: запоминаем время — по нему строится сортировка «недавние». */
@@ -432,6 +434,7 @@ class LibraryViewModel(
             audioProgress: AudioProgressStore,
             bookFlags: BookFlagsStore,
             annotations: AnnotationStore,
+            pdfNotes: ru.vtext.app.ui.pdf.PdfNotesStore,
         ) = viewModelFactory {
             initializer {
                 LibraryViewModel(
@@ -442,6 +445,7 @@ class LibraryViewModel(
                     audioProgress,
                     bookFlags,
                     annotations,
+                    pdfNotes,
                 )
             }
         }

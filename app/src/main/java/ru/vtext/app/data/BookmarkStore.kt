@@ -12,6 +12,8 @@ data class Bookmark(
     val segmentIndex: Int,
     val label: String,
     val createdAt: Long,
+    /** Страница оригинала PDF; -1 — обычная закладка в тексте. */
+    val page: Int = -1,
 )
 
 /** Закладки пользователя по книгам. */
