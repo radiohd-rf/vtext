@@ -1359,20 +1359,20 @@ private fun PreparingPoster(progress: Int?, modifier: Modifier = Modifier) {
     ) {
         if (progress == null) {
             CircularProgressIndicator(
-                modifier = Modifier.size(34.dp),
-                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(46.dp),
+                strokeWidth = 3.dp,
             )
         } else {
             val fraction = rememberProgressFraction(progress)
             CircularProgressIndicator(
                 progress = { fraction },
-                modifier = Modifier.size(38.dp),
-                strokeWidth = 3.dp,
+                modifier = Modifier.size(50.dp),
+                strokeWidth = 3.5.dp,
             )
             Text(
                 text = "${(fraction * 100).toInt()}%",
                 style = MaterialTheme.typography.labelSmall,
-                fontSize = 9.sp,
+                fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
             )
