@@ -44,13 +44,16 @@ enum class LibraryFilter {
     READ,
 }
 
+/** Одна книга в процессе импорта: своя строка-заглушка и свой прогресс. */
+data class ImportTask(
+    val key: Int,
+    val kind: BookKind,
+    val progress: Int? = null,
+)
+
 data class LibraryUiState(
     val loading: Boolean = true,
-    val importing: Boolean = false,
-    /** Вид книги, которая сейчас импортируется (для строки-заглушки). */
-    val importKind: BookKind = BookKind.TEXT,
-    /** Прогресс текущего импорта: копирование → разбор → сборка EPUB. */
-    val importProgress: Int? = null,
+    val imports: List<ImportTask> = emptyList(),
     val books: List<Book> = emptyList(),
     val positions: Map<String, ReadingPosition> = emptyMap(),
     val flags: Map<String, BookFlags> = emptyMap(),
@@ -180,33 +183,36 @@ class LibraryViewModel(
     fun import(uris: List<android.net.Uri>, preset: TextPreset = TextPreset.AUTO) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    importing = true,
-                    importKind = BookKind.TEXT,
-                    importProgress = 0,
-                    error = null,
-                )
-            }
+            val tasks = uris.mapIndexed { index, _ -> ImportTask(index, BookKind.TEXT) }
+            _state.update { it.copy(imports = tasks, error = null) }
             var lastError: String? = null
-            for (uri in uris) {
+            uris.forEachIndexed { index, uri ->
                 try {
                     repository.importWithProgress(uri, preset) { percent ->
-                        _state.update { state -> state.copy(importProgress = percent) }
+                        _state.update { state ->
+                            state.copy(
+                                imports = state.imports.map {
+                                    if (it.key == index) it.copy(progress = percent) else it
+                                },
+                            )
+                        }
                     }
                 } catch (error: Exception) {
                     lastError = error.message ?: "Не удалось импортировать книгу"
                 }
-                _state.update { it.copy(importProgress = 0) }
+                // Готовая книга сразу появляется в списке, остальные ещё грузятся.
+                _state.update { state ->
+                    state.copy(imports = state.imports.filterNot { it.key == index })
+                }
+                val books = repository.listBooks()
+                _state.update { state ->
+                    state.copy(books = books, positions = readPositions(books))
+                }
             }
-            val books = repository.listBooks()
             _state.update {
                 it.copy(
-                    importing = false,
-                    importProgress = null,
+                    imports = emptyList(),
                     loading = false,
-                    books = books,
-                    positions = readPositions(books),
                     flags = bookFlagsStore.all(),
                     error = lastError,
                 )
@@ -222,7 +228,7 @@ class LibraryViewModel(
     fun importAudio(uris: List<android.net.Uri>, asOneBook: Boolean) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            _state.update { it.copy(importing = true, importKind = BookKind.AUDIO, error = null) }
+            _state.update { it.copy(imports = listOf(ImportTask(0, BookKind.AUDIO)), error = null) }
             val error = try {
                 audioRepository.import(uris, asOneBook)
                 null
@@ -232,7 +238,7 @@ class LibraryViewModel(
             val books = repository.listBooks()
             _state.update {
                 it.copy(
-                    importing = false,
+                    imports = emptyList(),
                     loading = false,
                     books = books,
                     positions = readPositions(books),
@@ -247,7 +253,7 @@ class LibraryViewModel(
     fun importYandex(publicKey: String) {
         viewModelScope.launch {
             _state.update {
-                it.copy(importing = true, importKind = BookKind.AUDIO, error = null)
+                it.copy(imports = listOf(ImportTask(0, BookKind.AUDIO)), error = null)
             }
             val error = try {
                 audioRepository.importFromYandex(publicKey)
@@ -258,7 +264,7 @@ class LibraryViewModel(
             val books = repository.listBooks()
             _state.update {
                 it.copy(
-                    importing = false,
+                    imports = emptyList(),
                     loading = false,
                     books = books,
                     positions = readPositions(books),

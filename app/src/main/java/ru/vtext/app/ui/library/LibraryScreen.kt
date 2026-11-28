@@ -299,9 +299,7 @@ fun LibraryScreen(
                         flags = state.flags,
                         selected = state.selected.takeIf { state.selecting },
                         preparing = state.preparing,
-                        importing = state.importing,
-                        importingKind = state.importKind,
-                        importProgress = state.importProgress,
+                        imports = state.imports,
                         onOpen = { id ->
                             val target = state.visibleBooks.firstOrNull { it.id == id }
                             viewModel.markOpened(id)
@@ -1038,9 +1036,7 @@ private fun BookList(
     flags: Map<String, BookFlags>,
     selected: Set<String>?,
     preparing: Map<String, Int> = emptyMap(),
-    importing: Boolean = false,
-    importingKind: BookKind = BookKind.TEXT,
-    importProgress: Int? = null,
+    imports: List<ImportTask> = emptyList(),
     onOpen: (String) -> Unit,
     onLongPress: (Book) -> Unit,
     onToggleSelection: (String) -> Unit,
@@ -1050,10 +1046,8 @@ private fun BookList(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (importing) {
-            item(key = "import-skeleton") {
-                SkeletonBookRow(kind = importingKind, progress = importProgress)
-            }
+        items(imports, key = { "import-${it.key}" }) { task ->
+            SkeletonBookRow(kind = task.kind, progress = task.progress)
         }
         items(books, key = { it.id }) { book ->
             BookRow(
