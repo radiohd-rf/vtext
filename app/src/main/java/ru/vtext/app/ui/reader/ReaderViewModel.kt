@@ -186,7 +186,10 @@ class ReaderViewModel(
                 positionIndex = startIndex,
                 verse = verse,
                 hasPdfSource = book.format == ru.vtext.app.domain.model.BookFormat.PDF &&
-                    java.io.File(repository.bookDir(bookId), "source.pdf").isFile,
+                    (
+                        book.sourceUri != null ||
+                            java.io.File(repository.bookDir(bookId), "source.pdf").isFile
+                        ),
                 notes = BookNotes.parse(book),
             )
         }

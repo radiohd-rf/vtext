@@ -85,6 +85,9 @@ class BookRepository(private val context: Context) {
             ?: emptyList()
     }
 
+    /** Только `meta.json`, без разбора глав: нужен просмотру оригинала PDF. */
+    fun bookMeta(id: String): Book? = readMeta(File(root, id))
+
     /**
      * Локальные не-EPUB книги, у которых ещё лежит исходник, но EPUB не собран:
      * их стоит дособрать в фоне, после чего копия исходника удаляется.
@@ -159,6 +162,14 @@ class BookRepository(private val context: Context) {
         val format = detectFormat(displayName, context.contentResolver.getType(uri))
             ?: throw IllegalArgumentException("Поддерживаются форматы TXT, FB2, EPUB, PDF и DOCX")
         val total = querySize(uri)
+        // Разрешение на чтение исходного файла должно пережить перезапуск:
+        // по нему открывается «Оригинал» PDF после удаления локальной копии.
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
         val id = UUID.randomUUID().toString()
         val dir = File(root, id).apply { mkdirs() }
         val source = File(dir, "source.${format.name.lowercase()}")
@@ -177,9 +188,14 @@ class BookRepository(private val context: Context) {
             }
         } ?: throw IllegalStateException("Не удалось открыть файл")
         onProgress(20)
-        val book = buildBook(id, dir, displayName, format, source, preset) { done, total ->
+        val parsed = buildBook(id, dir, displayName, format, source, preset) { done, total ->
             onProgress(20 + done * 50 / total.coerceAtLeast(1))
         }
+        // Адрес исходного файла пишем в meta: копия source.* будет удалена
+        // после сборки EPUB, а «Оригинал» PDF откроется по этому uri.
+        val book = parsed.copy(sourceUri = uri.toString())
+        writeMeta(dir, book)
+        cache[id] = book
         onProgress(70)
         val prepared = if (format == BookFormat.EPUB) {
             book
@@ -395,11 +411,12 @@ class BookRepository(private val context: Context) {
 
     /**
      * Удаляет `source.*` только у локальных книг: у облачных копия — рабочая версия.
-     * PDF не трогаем: по этой копии работает просмотр оригинала.
+     * PDF удаляем лишь тогда, когда сохранён адрес исходного файла: по нему
+     * открывается «Оригинал». Старые книги без адреса оставляем с копией.
      */
     private fun deleteLocalSource(dir: File, book: Book) {
         if (book.cloudKey != null) return
-        if (book.format == BookFormat.PDF) return
+        if (book.format == BookFormat.PDF && book.sourceUri == null) return
         runCatching {
             dir.listFiles()?.filter { it.name.startsWith("source.") }?.forEach { it.delete() }
         }
@@ -550,6 +567,15 @@ class BookRepository(private val context: Context) {
     }
 
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
+        // Отпускаем разрешение на чтение исходного файла, если оно было выдано.
+        readMeta(File(root, id))?.sourceUri?.let { uriString ->
+            runCatching {
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(uriString),
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+        }
         File(root, id).deleteRecursively()
         cache.remove(id)
         Unit
@@ -630,6 +656,9 @@ class BookRepository(private val context: Context) {
         if (book.audioPublicKey != null) {
             json.put("audioPublicKey", book.audioPublicKey)
         }
+        if (book.sourceUri != null) {
+            json.put("sourceUri", book.sourceUri)
+        }
         if (book.cloudKey != null) {
             json.put("cloudKey", book.cloudKey)
             json.put("cloudPath", book.cloudPath.orEmpty())
@@ -689,6 +718,7 @@ class BookRepository(private val context: Context) {
                 cloudMissing = json.optBoolean("cloudMissing", false),
                 cloudSize = json.optLong("cloudSize", 0L),
                 cloudModified = json.optString("cloudModified").ifBlank { null },
+                sourceUri = json.optString("sourceUri").ifBlank { null },
             )
         }.getOrNull()
     }

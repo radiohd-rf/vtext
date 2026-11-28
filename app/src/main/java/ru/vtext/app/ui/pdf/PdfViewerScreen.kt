@@ -96,9 +96,8 @@ private const val MAX_SCALE = 4f
 private const val MAX_RENDER_SCALE = 2f
 
 /** Рендер страниц PDF «как в файле» с кэшем битмапов. */
-private class PdfPageRenderer(file: File) : Closeable {
+private class PdfPageRenderer(private val descriptor: ParcelFileDescriptor) : Closeable {
 
-    private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     private val renderer = PdfRenderer(descriptor)
     val pageCount: Int = renderer.pageCount
     private val aspects = HashMap<Int, Float>()
@@ -152,6 +151,25 @@ private class PdfPageRenderer(file: File) : Closeable {
         runCatching { renderer.close() }
         runCatching { descriptor.close() }
     }
+
+    companion object {
+        /** Оригинал из локальной копии `source.pdf`. */
+        fun fromFile(file: File): PdfPageRenderer =
+            PdfPageRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
+
+        /**
+         * Оригинал напрямую из файла пользователя (`content://`).
+         * Провайдер должен отдавать seekable дескриптор — так работают
+         * локальные файлы и кэш облачных провайдеров.
+         */
+        fun fromUri(context: android.content.Context, uri: android.net.Uri): PdfPageRenderer {
+            val descriptor = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: throw IllegalStateException("Не удалось открыть PDF")
+            return runCatching { PdfPageRenderer(descriptor) }
+                .onFailure { runCatching { descriptor.close() } }
+                .getOrThrow()
+        }
+    }
 }
 
 /**
@@ -168,13 +186,20 @@ fun PdfViewerScreen(
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as VtextApp).container
+    val book = remember(bookId) { container.repository.bookMeta(bookId) }
     val file = remember(bookId) {
         container.repository.bookDir(bookId)
             .listFiles()
             ?.firstOrNull { it.name.equals("source.pdf", ignoreCase = true) }
     }
-    val renderer = remember(bookId, file?.absolutePath) {
-        file?.let { runCatching { PdfPageRenderer(it) }.getOrNull() }
+    val sourceUri = remember(bookId) { book?.sourceUri }
+    val renderer = remember(bookId, file?.absolutePath, sourceUri) {
+        val local = file?.let { runCatching { PdfPageRenderer.fromFile(it) }.getOrNull() }
+        local ?: sourceUri?.let { raw ->
+            runCatching {
+                PdfPageRenderer.fromUri(context, android.net.Uri.parse(raw))
+            }.getOrNull()
+        }
     }
     DisposableEffect(renderer) {
         onDispose { renderer?.close() }
