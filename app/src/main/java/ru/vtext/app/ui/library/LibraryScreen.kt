@@ -60,7 +60,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -311,6 +310,7 @@ fun LibraryScreen(
 
                 if (state.importing) {
                     ImportBanner(
+                        progress = state.importProgress,
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
                 }
@@ -1302,16 +1302,31 @@ private fun CloudSyncBanner(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ImportBanner(modifier: Modifier = Modifier) {
-    Column(
+private fun ImportBanner(progress: Int?, modifier: Modifier = Modifier) {
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface),
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (progress != null) {
+            CircularProgressIndicator(
+                progress = { progress / 100f },
+                modifier = Modifier.size(28.dp),
+                strokeWidth = 2.5.dp,
+            )
+            Spacer(Modifier.width(12.dp))
+        } else {
+            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
+            Spacer(Modifier.width(12.dp))
+        }
         Text(
-            text = stringResource(R.string.importing),
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            text = if (progress != null) {
+                stringResource(R.string.importing_percent, progress)
+            } else {
+                stringResource(R.string.importing)
+            },
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

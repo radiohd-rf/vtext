@@ -130,6 +130,55 @@ class BookRepository(private val context: Context) {
         buildBook(id, dir, displayName, format, source, preset)
     }
 
+    /**
+     * Импорт с единым прогрессом: копирование (0–35 %), разбор (35–45 %),
+     * сборка EPUB (45–100 %). Возвращает уже готовую книгу.
+     */
+    suspend fun importWithProgress(
+        uri: Uri,
+        preset: TextPreset = TextPreset.AUTO,
+        onProgress: (Int) -> Unit = {},
+    ): Book = withContext(Dispatchers.IO) {
+        val displayName = queryDisplayName(uri) ?: "book.txt"
+        val format = detectFormat(displayName, context.contentResolver.getType(uri))
+            ?: throw IllegalArgumentException("Поддерживаются форматы TXT, FB2, EPUB, PDF и DOCX")
+        val total = querySize(uri)
+        val id = UUID.randomUUID().toString()
+        val dir = File(root, id).apply { mkdirs() }
+        val source = File(dir, "source.${format.name.lowercase()}")
+        onProgress(0)
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            source.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                var copied = 0L
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read <= 0) break
+                    output.write(buffer, 0, read)
+                    copied += read
+                    if (total > 0) onProgress((copied * 35 / total).toInt().coerceIn(0, 35))
+                }
+            }
+        } ?: throw IllegalStateException("Не удалось открыть файл")
+        onProgress(35)
+        val book = buildBook(id, dir, displayName, format, source, preset)
+        onProgress(45)
+        val prepared = if (format == BookFormat.EPUB) {
+            book
+        } else {
+            prepareEpub(book) { done -> onProgress(45 + done * 55 / 100) }
+        }
+        onProgress(100)
+        prepared
+    }
+
+    private fun querySize(uri: Uri): Long = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+            } ?: 0L
+    }.getOrDefault(0L)
+
     /** Формат по имени файла (без mime): нужен облачной библиотеке. */
     fun formatOf(name: String): BookFormat? = detectFormat(name, null)
 
@@ -274,6 +323,62 @@ class BookRepository(private val context: Context) {
         return bookWithCover
     }
 
+    /**
+     * Собирает EPUB для уже разобранной книги (например, сразу после импорта)
+     * и удаляет локальную копию исходника. Возвращает книгу с обновлёнными
+     * главами (после roundtrip из EPUB).
+     */
+    suspend fun prepareEpub(book: Book, onProgress: (Int) -> Unit = {}): Book = withContext(Dispatchers.IO) {
+        val format = book.format ?: return@withContext book
+        if (format == BookFormat.EPUB || book.kind != BookKind.TEXT) return@withContext book
+        val dir = bookDir(book.id)
+        val compiled = File(dir, "book.epub")
+        if (compiled.isFile && readEpubVersion(dir) == EpubCompiler.VERSION) {
+            deleteLocalSource(dir, book)
+            return@withContext book
+        }
+        val chapters = book.chapters.ifEmpty { readChapters(dir) ?: return@withContext book }
+        val assets = File(dir, "epub-assets").apply { mkdirs() }
+        reportProgress(book.id, 0)
+        onProgress(0)
+        val merged = runCatching {
+            EpubCompiler.write(
+                target = compiled,
+                title = book.title,
+                author = book.author,
+                chapters = chapters,
+                assetsDir = assets,
+                onProgress = { done, total ->
+                    val percent = done * 90 / total.coerceAtLeast(1)
+                    reportProgress(book.id, percent)
+                    onProgress(percent)
+                },
+            )
+            reportProgress(book.id, 92)
+            val roundtrip = EpubParser()
+                .parse(compiled, book.title, book.preset, assets)
+                .chapters
+            mergeChapterMeta(chapters, roundtrip)
+        }.getOrDefault(chapters)
+        val updated = book.copy(chapters = merged, chapterCount = merged.size)
+        writeChapters(dir, updated)
+        writeMeta(dir, updated)
+        cache[book.id] = updated
+        deleteLocalSource(dir, book)
+        reportProgress(book.id, 100)
+        onProgress(100)
+        clearProgress(book.id)
+        updated
+    }
+
+    /** Удаляет `source.*` только у локальных книг: у облачных копия — рабочая версия. */
+    private fun deleteLocalSource(dir: File, book: Book) {
+        if (book.cloudKey != null) return
+        runCatching {
+            dir.listFiles()?.filter { it.name.startsWith("source.") }?.forEach { it.delete() }
+        }
+    }
+
     suspend fun loadBook(id: String): Book? = withContext(Dispatchers.IO) {
         cache[id]?.let { cached ->
             // Книга из облака сначала живёт в кэше без глав — её надо разобрать.
@@ -373,12 +478,8 @@ class BookRepository(private val context: Context) {
             }
             // Локальной книге исходник больше не нужен: читалка работает с EPUB.
             // У облачных копию оставляем — она и есть локальная версия файла.
-            if (format != BookFormat.EPUB && meta.cloudKey == null && compiledEpub.isFile) {
-                runCatching {
-                    dir.listFiles()?.filter { it.name.startsWith("source.") }?.forEach {
-                        it.delete()
-                    }
-                }
+            if (format != BookFormat.EPUB && compiledEpub.isFile) {
+                deleteLocalSource(dir, meta)
             }
             val book = meta.copy(
                 chapters = chapters,

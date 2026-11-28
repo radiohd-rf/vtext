@@ -47,6 +47,8 @@ enum class LibraryFilter {
 data class LibraryUiState(
     val loading: Boolean = true,
     val importing: Boolean = false,
+    /** Прогресс текущего импорта: копирование → разбор → сборка EPUB. */
+    val importProgress: Int? = null,
     val books: List<Book> = emptyList(),
     val positions: Map<String, ReadingPosition> = emptyMap(),
     val flags: Map<String, BookFlags> = emptyMap(),
@@ -176,36 +178,29 @@ class LibraryViewModel(
     fun import(uris: List<android.net.Uri>, preset: TextPreset = TextPreset.AUTO) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            _state.update { it.copy(importing = true, error = null) }
+            _state.update { it.copy(importing = true, importProgress = 0, error = null) }
             var lastError: String? = null
-            val importedIds = mutableListOf<String>()
             for (uri in uris) {
                 try {
-                    val imported = repository.import(uri, preset)
-                    importedIds += imported.id
+                    repository.importWithProgress(uri, preset) { percent ->
+                        _state.update { state -> state.copy(importProgress = percent) }
+                    }
                 } catch (error: Exception) {
                     lastError = error.message ?: "Не удалось импортировать книгу"
                 }
+                _state.update { it.copy(importProgress = 0) }
             }
             val books = repository.listBooks()
             _state.update {
                 it.copy(
                     importing = false,
+                    importProgress = null,
                     loading = false,
                     books = books,
                     positions = readPositions(books),
                     flags = bookFlagsStore.all(),
                     error = lastError,
                 )
-            }
-            // EPUB собираем в фоне: прогресс придёт из repository.prepareProgress,
-            // после сборки копия исходника удаляется.
-            importedIds.forEach { id ->
-                runCatching { repository.loadBook(id) }
-            }
-            val updated = repository.listBooks()
-            _state.update {
-                it.copy(books = updated, positions = readPositions(updated))
             }
         }
     }
