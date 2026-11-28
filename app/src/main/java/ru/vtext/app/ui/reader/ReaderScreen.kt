@@ -70,6 +70,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Button
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -902,6 +903,27 @@ fun ReaderScreen(
                         }
                     }
                 }
+                }
+            }
+
+            // PDF без читаемого текста: вместо пустой страницы предлагаем оригинал.
+            if (!state.loading && state.noText && state.hasPdfSource) {
+                Button(
+                    onClick = {
+                        val page = state.book?.chapters
+                            ?.getOrNull(state.chapterIndex)?.page ?: -1
+                        onOpenPdf(page)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.PictureAsPdf,
+                        contentDescription = null,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.pdf_original))
                 }
             }
 

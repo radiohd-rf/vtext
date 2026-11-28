@@ -121,6 +121,8 @@ data class ReaderUiState(
     val verse: Boolean = false,
     /** У PDF-книги есть исходный файл — можно открыть «Оригинал». */
     val hasPdfSource: Boolean = false,
+    /** В PDF нет читаемого текста (скан): предлагаем открыть оригинал. */
+    val noText: Boolean = false,
     /** Индекс примечаний книги (глава «Примечания»). */
     val notes: BookNotes? = null,
     val error: String? = null,
@@ -190,6 +192,8 @@ class ReaderViewModel(
                         book.sourceUri != null ||
                             java.io.File(repository.bookDir(bookId), "source.pdf").isFile
                         ),
+                noText = book.format == ru.vtext.app.domain.model.BookFormat.PDF &&
+                    ru.vtext.app.data.BookRepository.hasNoReadableText(book),
                 notes = BookNotes.parse(book),
             )
         }

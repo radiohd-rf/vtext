@@ -314,9 +314,10 @@ class BookRepository(private val context: Context) {
             author = parsed.author,
             format = format,
             chapters = parsed.chapters.ifEmpty {
-                listOf(Chapter("Текст", listOf("Файл не содержит читаемого текста")))
+                listOf(Chapter("Текст", listOf(NO_TEXT_PLACEHOLDER)))
             },
             chapterCount = parsed.chapters.size,
+            noText = parsed.chapters.isEmpty(),
         )
         writeMeta(dir, updated)
         writeChapters(dir, updated)
@@ -348,10 +349,11 @@ class BookRepository(private val context: Context) {
             format = format,
             addedAt = System.currentTimeMillis(),
             chapters = parsed.chapters.ifEmpty {
-                listOf(Chapter("Текст", listOf("Файл не содержит читаемого текста")))
+                listOf(Chapter("Текст", listOf(NO_TEXT_PLACEHOLDER)))
             },
             preset = preset,
             chapterCount = parsed.chapters.size,
+            noText = parsed.chapters.isEmpty(),
         )
         writeMeta(dir, book)
         writeChapters(dir, book)
@@ -659,6 +661,9 @@ class BookRepository(private val context: Context) {
         if (book.sourceUri != null) {
             json.put("sourceUri", book.sourceUri)
         }
+        if (book.noText) {
+            json.put("noText", true)
+        }
         if (book.cloudKey != null) {
             json.put("cloudKey", book.cloudKey)
             json.put("cloudPath", book.cloudPath.orEmpty())
@@ -719,6 +724,7 @@ class BookRepository(private val context: Context) {
                 cloudSize = json.optLong("cloudSize", 0L),
                 cloudModified = json.optString("cloudModified").ifBlank { null },
                 sourceUri = json.optString("sourceUri").ifBlank { null },
+                noText = json.optBoolean("noText", false),
             )
         }.getOrNull()
     }
@@ -812,9 +818,19 @@ class BookRepository(private val context: Context) {
         }.getOrNull()
     }
 
-    private companion object {
+    companion object {
         const val DOCX_MIME =
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         const val SEGMENT_VERSION = 44
+
+        /** Заглушка вместо текста, если из файла ничего не извлеклось. */
+        const val NO_TEXT_PLACEHOLDER = "Файл не содержит читаемого текста"
+
+        /** Книга без читаемого текста: скан PDF без OCR или пустой документ. */
+        fun hasNoReadableText(book: Book): Boolean =
+            book.noText || book.chapters.isEmpty() ||
+                book.chapters.all { chapter ->
+                    chapter.segments.all { it.isBlank() || it.trim() == NO_TEXT_PLACEHOLDER }
+                }
     }
 }
