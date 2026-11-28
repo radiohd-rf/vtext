@@ -393,9 +393,13 @@ class BookRepository(private val context: Context) {
         updated
     }
 
-    /** Удаляет `source.*` только у локальных книг: у облачных копия — рабочая версия. */
+    /**
+     * Удаляет `source.*` только у локальных книг: у облачных копия — рабочая версия.
+     * PDF не трогаем: по этой копии работает просмотр оригинала.
+     */
     private fun deleteLocalSource(dir: File, book: Book) {
         if (book.cloudKey != null) return
+        if (book.format == BookFormat.PDF) return
         runCatching {
             dir.listFiles()?.filter { it.name.startsWith("source.") }?.forEach { it.delete() }
         }
