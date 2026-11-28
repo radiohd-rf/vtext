@@ -7,6 +7,10 @@ import java.io.File
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +48,18 @@ class BookRepository(private val context: Context) {
         BookFormat.RTF to RtfParser(),
     )
     private val cache = ConcurrentHashMap<String, Book>()
+
+    /** Прогресс фоновой сборки EPUB по книгам: id -> проценты. */
+    private val _prepareProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val prepareProgress: StateFlow<Map<String, Int>> = _prepareProgress.asStateFlow()
+
+    private fun reportProgress(id: String, percent: Int) {
+        _prepareProgress.update { it + (id to percent.coerceIn(0, 100)) }
+    }
+
+    private fun clearProgress(id: String) {
+        _prepareProgress.update { it - id }
+    }
     private val parseLocks = ConcurrentHashMap<String, Mutex>()
 
     suspend fun listBooks(): List<Book> = withContext(Dispatchers.IO) {
@@ -320,14 +336,22 @@ class BookRepository(private val context: Context) {
                     if (text.isEmpty()) {
                         emptyList()
                     } else {
-                        runCatching {
+                        reportProgress(id, 0)
+                        val merged = runCatching {
                             EpubCompiler.write(
                                 target = compiledEpub,
                                 title = parsed.title.ifBlank { meta.title },
                                 author = parsed.author ?: meta.author,
                                 chapters = text,
                                 assetsDir = assets,
+                                onProgress = { done, total ->
+                                    reportProgress(
+                                        id,
+                                        (done * 90 / total.coerceAtLeast(1)),
+                                    )
+                                },
                             )
+                            reportProgress(id, 92)
                             val roundtrip = EpubParser()
                                 .parse(compiledEpub, meta.title, meta.preset, assets)
                                 .chapters
@@ -335,6 +359,8 @@ class BookRepository(private val context: Context) {
                             // возвращаем из исходного разбора.
                             mergeChapterMeta(text, roundtrip)
                         }.getOrDefault(text)
+                        reportProgress(id, 100)
+                        merged
                     }
                 }
             }
@@ -359,6 +385,7 @@ class BookRepository(private val context: Context) {
                 coverPath = coverFile(dir)?.absolutePath,
                 chapterCount = chapters.size,
             )
+            clearProgress(id)
             if (chapters.isEmpty()) {
                 // Разбор не дал текста — оставляем книгу «неразобранной»,
                 // чтобы следующее открытие попробовало снова.

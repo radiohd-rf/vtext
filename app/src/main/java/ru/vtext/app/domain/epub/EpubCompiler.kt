@@ -26,6 +26,7 @@ object EpubCompiler {
         chapters: List<Chapter>,
         assetsDir: File,
         language: String = "ru",
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ) {
         target.parentFile?.mkdirs()
         ZipOutputStream(target.outputStream().buffered()).use { zip ->
@@ -54,6 +55,7 @@ object EpubCompiler {
             chapters.forEachIndexed { index, chapter ->
                 val name = "text/ch${(index + 1).toString().padStart(3, '0')}.xhtml"
                 zip.putText("OEBPS/$name", chapterXhtml(chapter))
+                onProgress(index + 1, chapters.size)
                 manifest.append(
                     """    <item id="ch${index + 1}" href="$name" media-type="application/xhtml+xml"/>""" + "\n",
                 )

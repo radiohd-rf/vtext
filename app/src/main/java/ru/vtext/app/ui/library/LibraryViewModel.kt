@@ -54,8 +54,8 @@ data class LibraryUiState(
     val sort: LibrarySort = LibrarySort.RECENT,
     val filter: LibraryFilter = LibraryFilter.ALL,
     val selected: Set<String> = emptySet(),
-    /** Локальные книги, для которых в фоне собирается EPUB. */
-    val preparing: Set<String> = emptySet(),
+    /** Локальные книги, для которых в фоне собирается EPUB: id -> проценты. */
+    val preparing: Map<String, Int> = emptyMap(),
     val error: String? = null,
 ) {
     /** Книги после поиска, фильтра и сортировки — то, что видно в списке. */
@@ -121,6 +121,12 @@ class LibraryViewModel(
 
     init {
         refresh()
+        // Прогресс фоновой сборки EPUB показываем прямо в списке.
+        viewModelScope.launch {
+            repository.prepareProgress.collect { map ->
+                _state.update { it.copy(preparing = map) }
+            }
+        }
     }
 
     fun refresh() {
@@ -153,9 +159,7 @@ class LibraryViewModel(
                 }
                 // Дособираем EPUB локальным книгам, добавленным раньше (по одной).
                 repository.pendingLocalPrepare(limit = 1).forEach { id ->
-                    _state.update { it.copy(preparing = it.preparing + id) }
                     runCatching { repository.loadBook(id) }
-                    _state.update { it.copy(preparing = it.preparing - id) }
                     val updated = repository.listBooks()
                     _state.update { it.copy(books = updated, positions = readPositions(updated)) }
                 }
@@ -191,14 +195,13 @@ class LibraryViewModel(
                     books = books,
                     positions = readPositions(books),
                     flags = bookFlagsStore.all(),
-                    preparing = importedIds.toSet(),
                     error = lastError,
                 )
             }
-            // EPUB собираем в фоне: копия исходника удалится после сборки.
+            // EPUB собираем в фоне: прогресс придёт из repository.prepareProgress,
+            // после сборки копия исходника удаляется.
             importedIds.forEach { id ->
                 runCatching { repository.loadBook(id) }
-                _state.update { it.copy(preparing = it.preparing - id) }
             }
             val updated = repository.listBooks()
             _state.update {

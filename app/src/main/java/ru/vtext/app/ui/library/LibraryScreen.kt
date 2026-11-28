@@ -1039,7 +1039,7 @@ private fun BookList(
     positions: Map<String, ReadingPosition>,
     flags: Map<String, BookFlags>,
     selected: Set<String>?,
-    preparing: Set<String> = emptySet(),
+    preparing: Map<String, Int> = emptyMap(),
     onOpen: (String) -> Unit,
     onLongPress: (Book) -> Unit,
     onToggleSelection: (String) -> Unit,
@@ -1056,7 +1056,7 @@ private fun BookList(
                 flags = flags[book.id] ?: BookFlags(),
                 selected = selected?.contains(book.id),
                 selecting = selected != null,
-                preparing = book.id in preparing,
+                preparing = preparing[book.id],
                 onClick = {
                     if (selected != null) onToggleSelection(book.id) else onOpen(book.id)
                 },
@@ -1080,7 +1080,7 @@ private fun BookRow(
     flags: BookFlags,
     selected: Boolean?,
     selecting: Boolean,
-    preparing: Boolean = false,
+    preparing: Int? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -1111,13 +1111,30 @@ private fun BookRow(
                 .size(ListPosterWidth, ListPosterHeight)
                 .clip(RoundedCornerShape(6.dp)),
         ) {
-            BookCover(
-                book = book,
-                modifier = Modifier.fillMaxSize(),
-                corner = 6.dp,
-                showFormat = false,
-            )
-            if (position != null && position.started) {
+            if (preparing != null) {
+                // Скелетон-постер: пока книга готовится, вместо обложки — заглушка
+                // с круговым индикатором прогресса (как загрузка в магазине).
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        progress = { preparing / 100f },
+                        modifier = Modifier.size(26.dp),
+                        strokeWidth = 2.5.dp,
+                    )
+                }
+            } else {
+                BookCover(
+                    book = book,
+                    modifier = Modifier.fillMaxSize(),
+                    corner = 6.dp,
+                    showFormat = false,
+                )
+            }
+            if (preparing == null && position != null && position.started) {
                 Surface(
                     modifier = Modifier.align(Alignment.TopEnd),
                     shape = RoundedCornerShape(topEnd = 6.dp, bottomStart = 6.dp),
@@ -1163,7 +1180,7 @@ private fun BookRow(
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                text = book.title,
+                text = if (preparing != null) stringResource(R.string.book_loading) else book.title,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -1182,13 +1199,6 @@ private fun BookRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 BookKindBadge(book)
-                if (preparing) {
-                    Text(
-                        text = stringResource(R.string.book_preparing),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
                 if (flags.favorite) {
                     Icon(
                         Icons.Default.Favorite,
