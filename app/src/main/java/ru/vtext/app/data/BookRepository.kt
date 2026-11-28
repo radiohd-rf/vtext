@@ -184,7 +184,9 @@ class BookRepository(private val context: Context) {
         val prepared = if (format == BookFormat.EPUB) {
             book
         } else {
-            prepareEpub(book) { done -> onProgress(70 + done * 30 / 100) }
+            // Сборка EPUB не должна ронять импорт: текст уже разобран.
+            runCatching { prepareEpub(book) { done -> onProgress(70 + done * 30 / 100) } }
+                .getOrDefault(book)
         }
         onProgress(100)
         prepared

@@ -197,7 +197,11 @@ class LibraryViewModel(
                             )
                         }
                     }
-                } catch (error: Exception) {
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (error: Throwable) {
+                    // Ловим и ошибки памяти: иначе корутина умирает молча,
+                    // а строка-заглушка висит на последнем проценте.
                     lastError = error.message ?: "Не удалось импортировать книгу"
                 }
                 // Готовая книга сразу появляется в списке, остальные ещё грузятся.

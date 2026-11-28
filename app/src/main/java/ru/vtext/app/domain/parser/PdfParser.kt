@@ -83,7 +83,12 @@ class PdfParser : BookParser {
                     preset
                 }
                 val outline = readOutline(document)
-                val perPageImages = if (assetsDir == null) emptyMap() else extractImages(document, assetsDir)
+                val perPageImages = if (assetsDir == null) {
+                    emptyMap()
+                } else {
+                    // Картинки на большом PDF могут съесть память: текст важнее.
+                    runCatching { extractImages(document, assetsDir) }.getOrDefault(emptyMap())
+                }
                 val fromOutline = if (outline.size >= MIN_OUTLINE_ENTRIES) {
                     chaptersFromOutline(cleanedPages, outline, effectivePreset, perPageImages)
                 } else {
