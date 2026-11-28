@@ -36,6 +36,7 @@ class PdfParser : BookParser {
         fallbackTitle: String,
         preset: TextPreset,
         assetsDir: File?,
+        onProgress: (done: Int, total: Int) -> Unit,
     ): ParsedBook {
         PdfBoxSetup.ensure()
         return try {
@@ -46,7 +47,7 @@ class PdfParser : BookParser {
 
                 // Основной путь: KitePDF даёт готовые абзацы и кегли,
                 // по ним возвращаем буквицы на место. PDFBox — запасной.
-                val kite = runCatching { kitePages(file, preset) }.getOrNull()
+                val kite = runCatching { kitePages(file, preset, onProgress) }.getOrNull()
                 val pageTexts = kite?.map { it.text }
                     ?: run {
                         val pageCount = document.numberOfPages
@@ -57,6 +58,7 @@ class PdfParser : BookParser {
                                 endPage = page
                             }
                             runCatching { stripper.getText(document) }.getOrDefault("")
+                                .also { onProgress(page, pageCount) }
                         }
                     }
                 // Убираем номера страниц и повторяющиеся колонтитулы до разбиения на фрагменты.
@@ -138,10 +140,16 @@ class PdfParser : BookParser {
      * Сноски внизу страницы (мелкий текст) вынимаем из тела и привязываем
      * к маркерам на этой же странице («p12-3»).
      */
-    internal fun kitePages(file: File, preset: TextPreset): List<KitePage> {
+    internal fun kitePages(
+        file: File,
+        preset: TextPreset,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): List<KitePage> {
         val document = io.github.yuroyami.kitepdf.PdfDocument.open(file.readBytes())
         val joiner = if (preset == TextPreset.POETRY) "\n" else " "
+        val pageCount = document.pages.size
         return document.pages.mapIndexed { pageIndex, page ->
+            onProgress(pageIndex + 1, pageCount)
             val blocks = page.structuredText.blocks
             val weights = HashMap<Int, Int>()
             for (block in blocks) {

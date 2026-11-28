@@ -23,6 +23,7 @@ class RtfParser : BookParser {
         fallbackTitle: String,
         preset: TextPreset,
         assetsDir: File?,
+        onProgress: (done: Int, total: Int) -> Unit,
     ): ParsedBook {
         val raw = String(file.readBytes(), Charsets.ISO_8859_1)
         val codepage = ANSI_CODEPAGE.find(raw)?.groupValues?.get(1)?.toIntOrNull() ?: 1251

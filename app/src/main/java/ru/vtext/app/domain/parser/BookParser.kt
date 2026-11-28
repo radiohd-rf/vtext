@@ -11,5 +11,6 @@ interface BookParser {
         fallbackTitle: String,
         preset: TextPreset = TextPreset.AUTO,
         assetsDir: File? = null,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): ParsedBook
 }

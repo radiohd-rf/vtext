@@ -21,6 +21,7 @@ class TxtParser : BookParser {
         fallbackTitle: String,
         preset: TextPreset,
         assetsDir: File?,
+        onProgress: (done: Int, total: Int) -> Unit,
     ): ParsedBook {
         val raw = TextDecoder.decode(file.readBytes())
             .replace("\r\n", "\n")

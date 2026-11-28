@@ -28,6 +28,7 @@ class DocxParser : BookParser {
         fallbackTitle: String,
         preset: TextPreset,
         assetsDir: File?,
+        onProgress: (done: Int, total: Int) -> Unit,
     ): ParsedBook {
         ZipFile(file).use { zip ->
             val documentEntry = zip.getEntry("word/document.xml")

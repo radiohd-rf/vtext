@@ -20,6 +20,7 @@ class Fb2Parser : BookParser {
         fallbackTitle: String,
         preset: TextPreset,
         assetsDir: File?,
+        onProgress: (done: Int, total: Int) -> Unit,
     ): ParsedBook {
         val raw = TextDecoder.decode(file.readBytes())
         val xml = XmlSanitizer.sanitize(raw)

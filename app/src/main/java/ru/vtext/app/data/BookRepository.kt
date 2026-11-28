@@ -156,17 +156,19 @@ class BookRepository(private val context: Context) {
                     if (read <= 0) break
                     output.write(buffer, 0, read)
                     copied += read
-                    if (total > 0) onProgress((copied * 35 / total).toInt().coerceIn(0, 35))
+                    if (total > 0) onProgress((copied * 20 / total).toInt().coerceIn(0, 20))
                 }
             }
         } ?: throw IllegalStateException("Не удалось открыть файл")
-        onProgress(35)
-        val book = buildBook(id, dir, displayName, format, source, preset)
-        onProgress(45)
+        onProgress(20)
+        val book = buildBook(id, dir, displayName, format, source, preset) { done, total ->
+            onProgress(20 + done * 50 / total.coerceAtLeast(1))
+        }
+        onProgress(70)
         val prepared = if (format == BookFormat.EPUB) {
             book
         } else {
-            prepareEpub(book) { done -> onProgress(45 + done * 55 / 100) }
+            prepareEpub(book) { done -> onProgress(70 + done * 30 / 100) }
         }
         onProgress(100)
         prepared
@@ -297,11 +299,13 @@ class BookRepository(private val context: Context) {
         format: BookFormat,
         source: File,
         preset: TextPreset,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): Book {
         val parsed = parsers.getValue(format).parse(
             source,
             displayName.substringBeforeLast('.'),
             preset,
+            onProgress = onProgress,
         )
         val book = Book(
             id = id,
