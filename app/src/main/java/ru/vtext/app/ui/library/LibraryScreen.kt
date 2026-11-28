@@ -95,6 +95,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1118,19 +1119,11 @@ private fun BookRow(
         ) {
             if (preparing != null) {
                 // Скелетон-постер: пока книга готовится, вместо обложки — заглушка
-                // с круговым индикатором прогресса (как загрузка в магазине).
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        progress = { preparing / 100f },
-                        modifier = Modifier.size(26.dp),
-                        strokeWidth = 2.5.dp,
-                    )
-                }
+                // с круговым индикатором и процентом.
+                PreparingPoster(
+                    progress = preparing,
+                    modifier = Modifier.fillMaxSize(),
+                )
             } else {
                 BookCover(
                     book = book,
@@ -1184,12 +1177,16 @@ private fun BookRow(
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = if (preparing != null) stringResource(R.string.book_loading) else book.title,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (preparing != null) {
+                LoadingTitle(style = MaterialTheme.typography.titleMedium)
+            } else {
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.height(3.dp))
             Text(
                 text = book.author ?: stringResource(R.string.unknown_author),
@@ -1322,6 +1319,68 @@ private fun CloudSyncBanner(modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun rememberProgressFraction(progress: Int?): Float {
+    val target = ((progress ?: 0).coerceIn(0, 100)) / 100f
+    return androidx.compose.animation.core.animateFloatAsState(
+        targetValue = target,
+        animationSpec = androidx.compose.animation.core.tween(
+            durationMillis = 400,
+            easing = androidx.compose.animation.core.LinearEasing,
+        ),
+        label = "prepareProgress",
+    ).value
+}
+
+/** «Загрузка» с бегущими точками. */
+@Composable
+private fun LoadingTitle(style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier) {
+    var dots by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(400)
+            dots = (dots + 1) % 4
+        }
+    }
+    Text(
+        text = stringResource(R.string.book_loading) + ".".repeat(dots),
+        style = style,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
+/** Постер-заглушка: серый фон, по центру круговой прогресс с процентом. */
+@Composable
+private fun PreparingPoster(progress: Int?, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (progress == null) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(34.dp),
+                strokeWidth = 2.5.dp,
+            )
+        } else {
+            val fraction = rememberProgressFraction(progress)
+            CircularProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.size(38.dp),
+                strokeWidth = 3.dp,
+            )
+            Text(
+                text = "${(fraction * 100).toInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 9.sp,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SkeletonBookRow(kind: BookKind, progress: Int?) {
     Row(
         modifier = Modifier
@@ -1332,31 +1391,13 @@ private fun SkeletonBookRow(kind: BookKind, progress: Int?) {
         Box(
             modifier = Modifier
                 .size(ListPosterWidth, ListPosterHeight)
-                .clip(RoundedCornerShape(6.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center,
+                .clip(RoundedCornerShape(6.dp)),
         ) {
-            if (progress != null) {
-                CircularProgressIndicator(
-                    progress = { progress / 100f },
-                    modifier = Modifier.size(26.dp),
-                    strokeWidth = 2.5.dp,
-                )
-            } else {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(26.dp),
-                    strokeWidth = 2.5.dp,
-                )
-            }
+            PreparingPoster(progress = progress, modifier = Modifier.fillMaxSize())
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.book_loading),
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            LoadingTitle(style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(7.dp))
             KindBadge(kind = kind, online = false)
         }
