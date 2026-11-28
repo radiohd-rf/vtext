@@ -298,6 +298,9 @@ fun LibraryScreen(
                         flags = state.flags,
                         selected = state.selected.takeIf { state.selecting },
                         preparing = state.preparing,
+                        importing = state.importing,
+                        importingKind = state.importKind,
+                        importProgress = state.importProgress,
                         onOpen = { id ->
                             val target = state.visibleBooks.firstOrNull { it.id == id }
                             viewModel.markOpened(id)
@@ -308,12 +311,6 @@ fun LibraryScreen(
                     )
                 }
 
-                if (state.importing) {
-                    ImportBanner(
-                        progress = state.importProgress,
-                        modifier = Modifier.align(Alignment.TopCenter),
-                    )
-                }
                 if (cloudSyncing && state.books.isNotEmpty()) {
                     CloudSyncBanner(
                         modifier = Modifier.align(Alignment.TopCenter),
@@ -1040,6 +1037,9 @@ private fun BookList(
     flags: Map<String, BookFlags>,
     selected: Set<String>?,
     preparing: Map<String, Int> = emptyMap(),
+    importing: Boolean = false,
+    importingKind: BookKind = BookKind.TEXT,
+    importProgress: Int? = null,
     onOpen: (String) -> Unit,
     onLongPress: (Book) -> Unit,
     onToggleSelection: (String) -> Unit,
@@ -1049,6 +1049,11 @@ private fun BookList(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        if (importing) {
+            item(key = "import-skeleton") {
+                SkeletonBookRow(kind = importingKind, progress = importProgress)
+            }
+        }
         items(books, key = { it.id }) { book ->
             BookRow(
                 book = book,
@@ -1240,29 +1245,22 @@ private fun StatusBadge(label: String) {
 
 /** Плашка под автором: аудиокнига, текстовая книга или аудиокнига из сети. */
 @Composable
-private fun BookKindBadge(book: Book) {
-    val online = book.audioPublicKey != null
-    val audio = book.kind == BookKind.AUDIO
+private fun KindBadge(kind: BookKind, online: Boolean) {
+    val audio = kind == BookKind.AUDIO
     val base = when {
         online -> stringResource(R.string.kind_audio_online)
         audio -> stringResource(R.string.kind_audio)
         else -> stringResource(R.string.kind_text)
     }
-    // Книга была в подключённой папке Яндекс.Диска, но сейчас её там нет.
-    val label = if (book.cloudMissing) {
-        base + " · " + stringResource(R.string.cloud_missing)
+    val container = if (audio || online) {
+        MaterialTheme.colorScheme.secondaryContainer
     } else {
-        base
+        MaterialTheme.colorScheme.surfaceContainerHighest
     }
-    val container = when {
-        book.cloudMissing -> MaterialTheme.colorScheme.errorContainer
-        audio || online -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHighest
-    }
-    val content = when {
-        book.cloudMissing -> MaterialTheme.colorScheme.onErrorContainer
-        audio || online -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    val content = if (audio || online) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
         shape = RoundedCornerShape(6.dp),
@@ -1270,11 +1268,33 @@ private fun BookKindBadge(book: Book) {
         contentColor = content,
     ) {
         Text(
-            text = label,
+            text = base,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun BookKindBadge(book: Book) {
+    val online = book.audioPublicKey != null
+    val audio = book.kind == BookKind.AUDIO
+    KindBadge(kind = book.kind, online = online)
+    // Книга была в подключённой папке Яндекс.Диска, но сейчас её там нет.
+    if (book.cloudMissing) {
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        ) {
+            Text(
+                text = stringResource(R.string.cloud_missing),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -1302,34 +1322,44 @@ private fun CloudSyncBanner(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ImportBanner(progress: Int?, modifier: Modifier = Modifier) {
+private fun SkeletonBookRow(kind: BookKind, progress: Int?) {
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 4.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (progress != null) {
-            CircularProgressIndicator(
-                progress = { progress / 100f },
-                modifier = Modifier.size(28.dp),
-                strokeWidth = 2.5.dp,
-            )
-            Spacer(Modifier.width(12.dp))
-        } else {
-            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
-            Spacer(Modifier.width(12.dp))
-        }
-        Text(
-            text = if (progress != null) {
-                stringResource(R.string.importing_percent, progress)
+        Box(
+            modifier = Modifier
+                .size(ListPosterWidth, ListPosterHeight)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (progress != null) {
+                CircularProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.size(26.dp),
+                    strokeWidth = 2.5.dp,
+                )
             } else {
-                stringResource(R.string.importing)
-            },
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+                CircularProgressIndicator(
+                    modifier = Modifier.size(26.dp),
+                    strokeWidth = 2.5.dp,
+                )
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.book_loading),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(7.dp))
+            KindBadge(kind = kind, online = false)
+        }
     }
 }
 

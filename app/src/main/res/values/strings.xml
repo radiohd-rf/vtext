@@ -4,7 +4,6 @@
     <string name="add_book">Добавить книгу</string>
     <string name="empty_library_title">Библиотека пуста</string>
     <string name="empty_library_hint">Добавьте файл книги в форматах TXT, FB2, EPUB, PDF или DOCX — приложение прочитает его вслух.</string>
-    <string name="importing">Импорт книги…</string>
     <string name="import_type_title">Тип текста</string>
     <string name="import_type_hint">Подскажет приложению, как искать главы и делить текст на фрагменты.</string>
     <string name="import_action">Импортировать</string>
@@ -69,7 +68,6 @@
     <string name="bookmarks_empty">Закладок пока нет</string>
     <string name="bookmark_add">Добавить закладку</string>
     <string name="book_loading">Загрузка…</string>
-    <string name="importing_percent">Импорт книги · %1$d%%</string>
     <string name="bookmark_added">Закладка уже стоит</string>
     <string name="bookmark_position">Глава %1$d, фрагмент %2$d</string>
 

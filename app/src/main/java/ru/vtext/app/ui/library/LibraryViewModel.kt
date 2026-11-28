@@ -47,6 +47,8 @@ enum class LibraryFilter {
 data class LibraryUiState(
     val loading: Boolean = true,
     val importing: Boolean = false,
+    /** Вид книги, которая сейчас импортируется (для строки-заглушки). */
+    val importKind: BookKind = BookKind.TEXT,
     /** Прогресс текущего импорта: копирование → разбор → сборка EPUB. */
     val importProgress: Int? = null,
     val books: List<Book> = emptyList(),
@@ -178,7 +180,14 @@ class LibraryViewModel(
     fun import(uris: List<android.net.Uri>, preset: TextPreset = TextPreset.AUTO) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            _state.update { it.copy(importing = true, importProgress = 0, error = null) }
+            _state.update {
+                it.copy(
+                    importing = true,
+                    importKind = BookKind.TEXT,
+                    importProgress = 0,
+                    error = null,
+                )
+            }
             var lastError: String? = null
             for (uri in uris) {
                 try {
@@ -213,7 +222,7 @@ class LibraryViewModel(
     fun importAudio(uris: List<android.net.Uri>, asOneBook: Boolean) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            _state.update { it.copy(importing = true, error = null) }
+            _state.update { it.copy(importing = true, importKind = BookKind.AUDIO, error = null) }
             val error = try {
                 audioRepository.import(uris, asOneBook)
                 null
@@ -237,7 +246,9 @@ class LibraryViewModel(
     /** Онлайн-аудиокнига из публичной папки Яндекс.Диска: файлы не скачиваются. */
     fun importYandex(publicKey: String) {
         viewModelScope.launch {
-            _state.update { it.copy(importing = true, error = null) }
+            _state.update {
+                it.copy(importing = true, importKind = BookKind.AUDIO, error = null)
+            }
             val error = try {
                 audioRepository.importFromYandex(publicKey)
                 null
