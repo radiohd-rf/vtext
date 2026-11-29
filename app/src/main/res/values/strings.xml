@@ -211,7 +211,6 @@
     <string name="cloud_never_synced">Ещё не обновлялась</string>
     <string name="cloud_synced">Добавлено: %1$d · Обновлено: %2$d</string>
     <string name="cloud_missing_count"> · нет в облаке: %1$d</string>
-    <string name="cloud_sync">Обновить</string>
     <string name="cloud_disconnect">Отключить</string>
     <string name="cloud_missing">нет в облаке</string>
     <string name="cloud_add_title">Новая облачная библиотека</string>

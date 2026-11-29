@@ -158,7 +158,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                     connections = cloudConnections,
                     syncStates = cloudSyncStates,
                     onAdd = { showAddCloud = true },
-                    onSync = viewModel::syncCloud,
                     onDisconnect = { pendingDisconnect = it },
                 )
                 sectionHeader(engineTitle)
@@ -399,7 +398,6 @@ private fun LazyListScope.cloudLibrariesSection(
     connections: List<ru.vtext.app.data.CloudConnection>,
     syncStates: Map<String, ru.vtext.app.data.CloudSyncState>,
     onAdd: () -> Unit,
-    onSync: (String) -> Unit,
     onDisconnect: (ru.vtext.app.data.CloudConnection) -> Unit,
 ) {
     sectionHeader(context.getString(R.string.cloud_title))
@@ -468,12 +466,6 @@ private fun LazyListScope.cloudLibrariesSection(
                 }
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = { onSync(connection.publicKey) },
-                        enabled = !sync.syncing,
-                    ) {
-                        Text(stringResource(R.string.cloud_sync))
-                    }
                     TextButton(
                         onClick = { onDisconnect(connection) },
                         enabled = !sync.syncing,

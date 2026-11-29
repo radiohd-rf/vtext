@@ -149,24 +149,45 @@ class EpubParser : BookParser {
         preset: TextPreset,
         assetsDir: File?,
     ): Chapter? {
-        var text = HtmlText.extract(html)
-        if (text.isBlank()) return null
         val chapterTitle = HtmlText.htmlTitle(html)
-        // Заголовок главы не дублируем в озвучиваемом тексте.
-        if (chapterTitle != null && text.startsWith(chapterTitle)) {
-            text = text.removePrefix(chapterTitle).trimStart('\n', ' ')
-        }
-        if (text.isBlank()) return null
-        val segments = TextSegmenter.segmentFor(text, preset)
-        if (segments.isEmpty()) return null
+        val segments = mutableListOf<String>()
         val images = mutableListOf<ChapterImage>()
-        val document = parseXml(html)
-        if (document != null) {
-            forEachElement(document, "img") { img ->
-                addImage(zip, path, img, segments.lastIndex, assetsDir, images)
-            }
+        var cursor = 0
+        // Картинки ставим между абзацами, как в HTML, а не в конец главы.
+        for (match in IMG_TAG.findAll(html)) {
+            val chunk = html.substring(cursor, match.range.first)
+            appendForeignChunk(chunk, preset, segments, chapterTitle, first = cursor == 0)
+            addImageSource(
+                zip,
+                path,
+                ATTR_SRC.find(match.value)?.groupValues?.get(1).orEmpty(),
+                ATTR_ALT.find(match.value)?.groupValues?.get(1).orEmpty(),
+                segments.size - 1,
+                assetsDir,
+                images,
+            )
+            cursor = match.range.last + 1
         }
+        appendForeignChunk(html.substring(cursor), preset, segments, chapterTitle, first = cursor == 0)
+        if (segments.isEmpty()) return null
         return Chapter(chapterTitle.orEmpty(), segments, images = images)
+    }
+
+    private fun appendForeignChunk(
+        chunk: String,
+        preset: TextPreset,
+        out: MutableList<String>,
+        title: String?,
+        first: Boolean,
+    ) {
+        if (chunk.isBlank()) return
+        var text = HtmlText.extract(chunk)
+        // Заголовок главы не дублируем в озвучиваемом тексте.
+        if (first && title != null && text.startsWith(title)) {
+            text = text.removePrefix(title).trimStart('\n', ' ')
+        }
+        if (text.isBlank()) return
+        out += TextSegmenter.segmentFor(text, preset)
     }
 
     private fun addImage(
@@ -176,9 +197,27 @@ class EpubParser : BookParser {
         afterSegment: Int,
         assetsDir: File?,
         out: MutableList<ChapterImage>,
+    ) = addImageSource(
+        zip,
+        chapterPath,
+        img.getAttribute("src"),
+        img.getAttribute("alt").orEmpty(),
+        afterSegment,
+        assetsDir,
+        out,
+    )
+
+    private fun addImageSource(
+        zip: ZipFile,
+        chapterPath: String,
+        source: String,
+        alt: String,
+        afterSegment: Int,
+        assetsDir: File?,
+        out: MutableList<ChapterImage>,
     ) {
         val dir = assetsDir ?: return
-        val src = img.getAttribute("src").trim()
+        val src = source.trim()
         if (src.isBlank() || src.startsWith("data:")) return
         val resolved = resolve(chapterPath.substringBeforeLast('/', ""), src)
         val entry = findEntry(zip, resolved) ?: return
@@ -202,7 +241,7 @@ class EpubParser : BookParser {
             }.onFailure { return }
         }
         if (out.none { it.file == safeName }) {
-            out += ChapterImage(afterSegment, safeName, img.getAttribute("alt").orEmpty())
+            out += ChapterImage(afterSegment, safeName, alt)
         }
     }
 
@@ -308,6 +347,10 @@ class EpubParser : BookParser {
         }
         return null
     }
+
+    private val IMG_TAG = Regex("<img\\b[^>]*>", setOf(RegexOption.IGNORE_CASE))
+    private val ATTR_SRC = Regex("src\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+    private val ATTR_ALT = Regex("alt\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
 
     private val ANCHOR = Regex(
         "<a\\b[^>]*>.*?</a>",

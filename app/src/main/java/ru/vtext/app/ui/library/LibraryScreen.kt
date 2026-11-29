@@ -76,6 +76,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -83,6 +84,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +104,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import ru.vtext.app.R
 import ru.vtext.app.VtextApp
 import ru.vtext.app.data.BookFlags
@@ -182,6 +185,8 @@ fun LibraryScreen(
     var actionBook by remember { mutableStateOf<Book?>(null) }
     var editingBook by remember { mutableStateOf<Book?>(null) }
     var confirmDeleteSelected by remember { mutableStateOf(false) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    val pullScope = rememberCoroutineScope()
 
     val audioPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -275,7 +280,21 @@ fun LibraryScreen(
                     bookCount = state.visibleBooks.size,
                 )
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            PullToRefreshBox(
+                isRefreshing = pullRefreshing,
+                onRefresh = {
+                    if (!pullRefreshing) {
+                        pullRefreshing = true
+                        pullScope.launch {
+                            runCatching { container.cloudLibrary.syncAll() }
+                            viewModel.refresh()
+                            pullRefreshing = false
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
+            Box(Modifier.fillMaxSize()) {
                 val cloudSyncing = cloudStates.values.any { it.syncing }
                 when {
                     state.loading && state.books.isEmpty() && state.imports.isEmpty() ->
@@ -328,6 +347,7 @@ fun LibraryScreen(
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
                 }
+            }
             }
         }
     }
