@@ -1121,8 +1121,8 @@ private fun BookList(
 }
 
 /** Постер в списке: классические 2:3, но заметно компактнее прежней плитки. */
-private val ListPosterWidth = 72.dp
-private val ListPosterHeight = 108.dp
+private val ListPosterWidth = 86.dp
+private val ListPosterHeight = 129.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
