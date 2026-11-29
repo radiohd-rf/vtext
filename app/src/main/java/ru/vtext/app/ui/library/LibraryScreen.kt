@@ -334,9 +334,16 @@ fun LibraryScreen(
                         selected = state.selected.takeIf { state.selecting },
                         preparing = state.preparing,
                         imports = state.imports,
-                        cloudImports = cloudImports.mapIndexed { index, task ->
-                            ImportTask(1_000_000 + index, task.kind, task.progress)
-                        },
+                        cloudImports = cloudImports
+                            .filter { task ->
+                                state.books.none { book ->
+                                    book.cloudKey == task.publicKey &&
+                                        book.cloudPath == task.path
+                                }
+                            }
+                            .mapIndexed { index, task ->
+                                ImportTask(1_000_000 + index, task.kind, task.progress)
+                            },
                         listState = listState,
                         onOpen = { id ->
                             val target = state.visibleBooks.firstOrNull { it.id == id }
