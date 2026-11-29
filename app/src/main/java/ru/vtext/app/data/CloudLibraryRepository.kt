@@ -196,6 +196,18 @@ class CloudLibraryRepository(
                 val remote = scan(connection.publicKey, root)
                 val local = books.listBooks().filter { it.cloudKey == connection.publicKey }
                 val localByPath = local.associateBy { it.cloudPath.orEmpty() }
+                // Все новые текстовые книги показываем заглушками сразу,
+                // даже если скачиваются они по очереди.
+                val newTextBooks = remote.filterIsInstance<CloudTextBook>()
+                    .filter { localByPath[it.path] == null }
+                newTextBooks.forEach { item ->
+                    reportImport(
+                        "${connection.publicKey}:${item.path}",
+                        item.title,
+                        BookKind.TEXT,
+                        null,
+                    )
+                }
                 var added = 0
                 var updated = 0
                 var failed = 0
@@ -234,9 +246,15 @@ class CloudLibraryRepository(
                         // Одна проблемная книга не должна срывать всю синхронизацию,
                         // но пользователь должен видеть, что не всё добавилось.
                         failed += 1
+                        if (item is CloudTextBook) {
+                            clearImport("${connection.publicKey}:${item.path}")
+                        }
                         lastError = "${item.title}: ${error.message ?: error.javaClass.simpleName}"
                         android.util.Log.e("CloudLibrary", "skip ${item.path}", error)
                     }
+                }
+                newTextBooks.forEach { item ->
+                    clearImport("${connection.publicKey}:${item.path}")
                 }
 
                 val remotePaths = remote.map { it.path }.toSet()
