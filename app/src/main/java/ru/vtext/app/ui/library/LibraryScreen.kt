@@ -170,6 +170,7 @@ fun LibraryScreen(
     }
     // Книги добавляются по одной: показываем их сразу, не дожидаясь конца синка.
     val cloudChanges by container.cloudLibrary.changes.collectAsStateWithLifecycle()
+    val cloudImports by container.cloudLibrary.imports.collectAsStateWithLifecycle()
     LaunchedEffect(cloudChanges) {
         if (cloudChanges > 0) viewModel.refresh()
     }
@@ -331,6 +332,9 @@ fun LibraryScreen(
                         selected = state.selected.takeIf { state.selecting },
                         preparing = state.preparing,
                         imports = state.imports,
+                        cloudImports = cloudImports.mapIndexed { index, task ->
+                            ImportTask(1_000_000 + index, task.kind, task.progress)
+                        },
                         listState = listState,
                         onOpen = { id ->
                             val target = state.visibleBooks.firstOrNull { it.id == id }
@@ -1070,6 +1074,7 @@ private fun BookList(
     selected: Set<String>?,
     preparing: Map<String, Int> = emptyMap(),
     imports: List<ImportTask> = emptyList(),
+    cloudImports: List<ImportTask> = emptyList(),
     listState: LazyListState = rememberLazyListState(),
     onOpen: (String) -> Unit,
     onLongPress: (Book) -> Unit,
@@ -1082,6 +1087,9 @@ private fun BookList(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         items(imports, key = { "import-${it.key}" }) { task ->
+            SkeletonBookRow(kind = task.kind, progress = task.progress)
+        }
+        items(cloudImports, key = { "cloud-${it.key}" }) { task ->
             SkeletonBookRow(kind = task.kind, progress = task.progress)
         }
         items(books, key = { it.id }) { book ->

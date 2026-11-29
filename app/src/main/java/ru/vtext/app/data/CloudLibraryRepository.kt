@@ -35,6 +35,14 @@ data class CloudSyncState(
     val lastSyncAt: Long = 0L,
 )
 
+/** Книга, которая сейчас скачивается из облака: для строки-заглушки в библиотеке. */
+data class CloudImport(
+    val id: String,
+    val title: String,
+    val kind: BookKind,
+    val progress: Int? = null,
+)
+
 private sealed interface CloudBook {
     val path: String
     val title: String
@@ -82,6 +90,23 @@ class CloudLibraryRepository(
 
     private val _syncStates = MutableStateFlow<Map<String, CloudSyncState>>(emptyMap())
     val syncStates: StateFlow<Map<String, CloudSyncState>> = _syncStates.asStateFlow()
+
+    private val _imports = MutableStateFlow<List<CloudImport>>(emptyList())
+    val imports: StateFlow<List<CloudImport>> = _imports.asStateFlow()
+
+    private fun reportImport(id: String, title: String, kind: BookKind, progress: Int?) {
+        _imports.update { list ->
+            if (list.none { it.id == id }) {
+                list + CloudImport(id, title, kind, progress)
+            } else {
+                list.map { if (it.id == id) it.copy(progress = progress) else it }
+            }
+        }
+    }
+
+    private fun clearImport(id: String) {
+        _imports.update { list -> list.filterNot { it.id == id } }
+    }
 
     /** Растёт после каждой добавленной/обновлённой книги — библиотека обновляет список. */
     private val _changes = MutableStateFlow(0)
@@ -377,8 +402,17 @@ class CloudLibraryRepository(
         val format = books.formatOf(item.name)
             ?: throw IllegalArgumentException("Формат ${item.name} не поддерживается")
         val temp = File(context.cacheDir, "cloud-${UUID.randomUUID()}.${format.name.lowercase()}")
+        val importId = "${connection.publicKey}:${item.path}"
+        reportImport(importId, item.title, BookKind.TEXT, 0)
         try {
-            yandex.downloadTo(connection.publicKey, item.path, temp)
+            yandex.downloadTo(connection.publicKey, item.path, temp) { downloaded ->
+                val percent = if (item.sizeBytes > 0) {
+                    (downloaded * 100 / item.sizeBytes).toInt().coerceIn(0, 100)
+                } else {
+                    null
+                }
+                reportImport(importId, item.title, BookKind.TEXT, percent)
+            }
             return temp.inputStream().use { input ->
                 val book = books.importStreamDeferred(item.name, format, input)
                 val tagged = book.copy(
@@ -389,9 +423,11 @@ class CloudLibraryRepository(
                     cloudModified = item.modified,
                 )
                 books.saveMeta(tagged)
+                reportImport(importId, item.title, BookKind.TEXT, 100)
                 tagged
             }
         } finally {
+            clearImport(importId)
             temp.delete()
         }
     }

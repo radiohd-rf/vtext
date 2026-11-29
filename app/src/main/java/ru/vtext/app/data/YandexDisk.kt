@@ -248,6 +248,7 @@ class YandexDiskClient {
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         total += read
+                        onBytes(total)
                     }
                 }
             }
