@@ -18,6 +18,7 @@ import ru.vtext.app.data.AudioRepository
 import ru.vtext.app.data.BookFlags
 import ru.vtext.app.data.BookFlagsStore
 import ru.vtext.app.data.BookRepository
+import ru.vtext.app.data.CloudLibraryRepository
 import ru.vtext.app.data.BookStatus
 import ru.vtext.app.data.ProgressStore
 import ru.vtext.app.domain.model.Book
@@ -118,6 +119,7 @@ class LibraryViewModel(
     private val bookFlagsStore: BookFlagsStore,
     private val annotationStore: AnnotationStore,
     private val pdfNotesStore: ru.vtext.app.ui.pdf.PdfNotesStore,
+    private val cloudLibrary: CloudLibraryRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -313,6 +315,13 @@ class LibraryViewModel(
     }
 
     private suspend fun deleteInternal(bookId: String) {
+        // Если книга пришла из облака, запоминаем её путь: при следующем
+        // синке не скачивать и не разбирать её заново.
+        repository.bookMeta(bookId)?.let { book ->
+            val key = book.cloudKey
+            val path = book.cloudPath
+            if (key != null && path != null) cloudLibrary.ignore(key, path)
+        }
         repository.delete(bookId)
         progressStore.clear(bookId)
         audioProgress.clear(bookId)
@@ -435,6 +444,7 @@ class LibraryViewModel(
             bookFlags: BookFlagsStore,
             annotations: AnnotationStore,
             pdfNotes: ru.vtext.app.ui.pdf.PdfNotesStore,
+            cloudLibrary: CloudLibraryRepository,
         ) = viewModelFactory {
             initializer {
                 LibraryViewModel(
@@ -446,6 +456,7 @@ class LibraryViewModel(
                     bookFlags,
                     annotations,
                     pdfNotes,
+                    cloudLibrary,
                 )
             }
         }

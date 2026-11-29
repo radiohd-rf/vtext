@@ -156,6 +156,7 @@ fun LibraryScreen(
             bookFlags = container.bookFlags,
             annotations = container.annotations,
             pdfNotes = container.pdfNotes,
+            cloudLibrary = container.cloudLibrary,
         ),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()

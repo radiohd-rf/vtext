@@ -93,6 +93,37 @@ class CloudLibraryRepository(
     private val _syncStates = MutableStateFlow<Map<String, CloudSyncState>>(emptyMap())
     val syncStates: StateFlow<Map<String, CloudSyncState>> = _syncStates.asStateFlow()
 
+    /** Книги, удалённые пользователем: их не скачиваем и не разбираем снова. */
+    private val ignored: MutableSet<String> = readIgnored().toMutableSet()
+
+    private fun ignoredKey(publicKey: String, path: String): String = "$publicKey\n$path"
+
+    private fun isIgnored(publicKey: String, path: String): Boolean =
+        ignoredKey(publicKey, path) in ignored
+
+    fun ignore(publicKey: String, path: String) {
+        ignored += ignoredKey(publicKey, path)
+        saveIgnored()
+    }
+
+    private fun clearIgnored(publicKey: String) {
+        val prefix = "$publicKey\n"
+        ignored.removeAll { it.startsWith(prefix) }
+        saveIgnored()
+    }
+
+    private fun readIgnored(): List<String> {
+        val raw = prefs.getString(KEY_IGNORED, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { array.optString(it, null) }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveIgnored() {
+        prefs.edit().putString(KEY_IGNORED, JSONArray(ignored.toList()).toString()).apply()
+    }
+
     private val _imports = MutableStateFlow<List<CloudImport>>(emptyList())
     val imports: StateFlow<List<CloudImport>> = _imports.asStateFlow()
 
@@ -152,6 +183,7 @@ class CloudLibraryRepository(
             }
             writeConnections(current)
             _connections.value = current
+            clearIgnored(publicKey)
             connection
         }
     }
@@ -165,6 +197,7 @@ class CloudLibraryRepository(
         writeConnections(current)
         _connections.value = current
         _syncStates.update { it - publicKey }
+        clearIgnored(publicKey)
         books.listBooks()
             .filter { it.cloudKey == publicKey }
             .forEach { book ->
@@ -210,7 +243,7 @@ class CloudLibraryRepository(
                 // Все новые текстовые книги показываем заглушками сразу,
                 // даже если скачиваются они по очереди.
                 val newTextBooks = remote.filterIsInstance<CloudTextBook>()
-                    .filter { localByPath[it.path] == null }
+                    .filter { localByPath[it.path] == null && !isIgnored(publicKey, it.path) }
                 newTextBooks.forEach { item ->
                     reportImport(
                         "${connection.publicKey}:${item.path}",
@@ -227,6 +260,7 @@ class CloudLibraryRepository(
                 var lastError: String? = null
 
                 for (item in remote) {
+                    if (isIgnored(publicKey, item.path)) continue
                     updateState(
                         publicKey,
                         _syncStates.value[publicKey]?.copy(current = item.title) ?: CloudSyncState(
@@ -607,6 +641,7 @@ class CloudLibraryRepository(
     }
 
     private companion object {
+        const val KEY_IGNORED = "ignored"
         const val KEY_CONNECTIONS = "connections"
         const val KEY_SEEDED = "defaults_seeded"
         const val LEGACY_PUBLIC = "public_key"
