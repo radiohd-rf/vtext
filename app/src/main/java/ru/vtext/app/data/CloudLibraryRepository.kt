@@ -125,12 +125,6 @@ class CloudLibraryRepository(
         saveTombstones(updated)
     }
 
-    private fun clearIgnored(publicKey: String) {
-        val updated = _tombstones.value.filterNot { it.publicKey == publicKey }
-        _tombstones.value = updated
-        saveTombstones(updated)
-    }
-
     private fun readTombstones(): List<CloudTombstone> {
         val raw = prefs.getString(KEY_TOMBSTONES, null)
         if (raw != null) {
@@ -275,7 +269,6 @@ class CloudLibraryRepository(
             }
             writeConnections(current)
             _connections.value = current
-            clearIgnored(publicKey)
             connection
         }
     }
@@ -289,7 +282,6 @@ class CloudLibraryRepository(
         writeConnections(current)
         _connections.value = current
         _syncStates.update { it - publicKey }
-        clearIgnored(publicKey)
         books.listBooks()
             .filter { it.cloudKey == publicKey }
             .forEach { book ->
