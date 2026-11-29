@@ -212,6 +212,14 @@
     <string name="cloud_synced">Добавлено: %1$d · Обновлено: %2$d</string>
     <string name="cloud_missing_count"> · нет в облаке: %1$d</string>
     <string name="cloud_disconnect">Отключить</string>
+    <string name="deleted_books_count">Удалённые книги · %1$d</string>
+    <string name="deleted_books_title">Удалённые книги</string>
+    <string name="deleted_books_empty">Здесь появятся книги, удалённые из приложения</string>
+    <string name="deleted_book_available">Доступна в облаке</string>
+    <string name="deleted_book_missing">Не найдена в облаке</string>
+    <string name="deleted_book_restore">Вернуть</string>
+    <string name="deleted_book_remove">Удалить из списка</string>
+    <string name="cloud_badge">Из облака</string>
     <string name="cloud_missing">нет в облаке</string>
     <string name="cloud_add_title">Новая облачная библиотека</string>
     <string name="cloud_add">Добавить библиотеку</string>

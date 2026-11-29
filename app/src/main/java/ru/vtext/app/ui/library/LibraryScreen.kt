@@ -1325,6 +1325,20 @@ private fun BookKindBadge(book: Book) {
     val online = book.audioPublicKey != null
     val audio = book.kind == BookKind.AUDIO
     KindBadge(kind = book.kind, online = online)
+    if (book.cloudKey != null) {
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
+            Text(
+                text = stringResource(R.string.cloud_badge),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+        }
+    }
     // Книга была в подключённой папке Яндекс.Диска, но сейчас её там нет.
     if (book.cloudMissing) {
         Surface(

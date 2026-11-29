@@ -320,7 +320,9 @@ class LibraryViewModel(
         repository.bookMeta(bookId)?.let { book ->
             val key = book.cloudKey
             val path = book.cloudPath
-            if (key != null && path != null) cloudLibrary.ignore(key, path)
+            if (key != null && path != null) {
+                cloudLibrary.ignore(key, path, book.title, book.kind)
+            }
         }
         repository.delete(bookId)
         progressStore.clear(bookId)
