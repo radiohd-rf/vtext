@@ -213,8 +213,10 @@ fun LibraryScreen(
 
     // Начался импорт — поднимаем список к строке-заглушке, даже если пользователь
     // пролистал библиотеку в середину.
-    LaunchedEffect(state.imports.isNotEmpty()) {
-        if (state.imports.isNotEmpty() && listState.firstVisibleItemIndex > 0) {
+    LaunchedEffect(state.imports.isNotEmpty(), cloudImports.isNotEmpty()) {
+        if ((state.imports.isNotEmpty() || cloudImports.isNotEmpty()) &&
+            listState.firstVisibleItemIndex > 0
+        ) {
             listState.animateScrollToItem(0)
         }
     }
