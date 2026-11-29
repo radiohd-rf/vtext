@@ -196,6 +196,8 @@ class CloudLibraryRepository(
             val connection = _connections.value.firstOrNull { it.publicKey == publicKey }
                 ?: return@withLock CloudSyncState()
             val previous = _syncStates.value[publicKey]
+            // Хвосты прошлого синка: книги уже в библиотеке, строки не нужны.
+            _imports.update { list -> list.filterNot { it.publicKey == publicKey } }
             updateState(publicKey, CloudSyncState(syncing = true, lastSyncAt = previous?.lastSyncAt ?: 0L))
             try {
                 val root = yandex.listFolder(connection.publicKey)
@@ -264,10 +266,6 @@ class CloudLibraryRepository(
                         android.util.Log.e("CloudLibrary", "skip ${item.path}", error)
                     }
                 }
-                newTextBooks.forEach { item ->
-                    clearImport("${connection.publicKey}:${item.path}")
-                }
-
                 val remotePaths = remote.map { it.path }.toSet()
                 var missing = 0
                 for (book in local) {
