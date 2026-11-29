@@ -34,6 +34,7 @@ import ru.vtext.app.ui.book.BookScreen
 import ru.vtext.app.ui.library.LibraryScreen
 import ru.vtext.app.ui.pdf.PdfViewerScreen
 import ru.vtext.app.ui.reader.ReaderScreen
+import ru.vtext.app.ui.settings.DeletedBooksScreen
 import ru.vtext.app.ui.settings.SettingsScreen
 import ru.vtext.app.ui.update.UpdatePrompt
 import ru.vtext.app.data.ThemeMode
@@ -196,7 +197,21 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
             AudioPlayerSettingsScreen(onBack = { navController.popBackStack() })
         }
         composable("settings") {
-            SettingsScreen(onBack = { navController.popBackStack() })
+            SettingsScreen(
+                onBack = { navController.popBackStack() },
+                onDeletedBooks = { publicKey ->
+                    navController.navigate("deleted/${android.net.Uri.encode(publicKey)}")
+                },
+            )
+        }
+        composable(
+            route = "deleted/{publicKey}",
+            arguments = listOf(navArgument("publicKey") { type = NavType.StringType }),
+        ) { entry ->
+            DeletedBooksScreen(
+                publicKey = entry.arguments?.getString("publicKey").orEmpty(),
+                onBack = { navController.popBackStack() },
+            )
         }
     }
 }

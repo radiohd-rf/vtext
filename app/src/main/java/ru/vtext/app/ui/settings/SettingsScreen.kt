@@ -88,7 +88,7 @@ import ru.vtext.app.tts.VoiceInfo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onDeletedBooks: (String) -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as VtextApp).container
     val viewModel: SettingsViewModel = viewModel(
@@ -106,7 +106,6 @@ fun SettingsScreen(onBack: () -> Unit) {
     var modelPrompt by remember { mutableStateOf(false) }
     var showAddCloud by remember { mutableStateOf(false) }
     var pendingDisconnect by remember { mutableStateOf<ru.vtext.app.data.CloudConnection?>(null) }
-    var deletedFor by remember { mutableStateOf<ru.vtext.app.data.CloudConnection?>(null) }
     val cloudConnections by viewModel.cloudConnections.collectAsStateWithLifecycle()
     val cloudSyncStates by viewModel.cloudSyncStates.collectAsStateWithLifecycle()
     val cloudConnectedTick by viewModel.cloudConnectedTick.collectAsStateWithLifecycle()
@@ -170,10 +169,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         .eachCount(),
                     onAdd = { showAddCloud = true },
                     onDisconnect = { pendingDisconnect = it },
-                    onDeleted = { connection ->
-                        deletedFor = connection
-                        viewModel.loadDeleted(connection.publicKey)
-                    },
+                    onDeleted = { connection -> onDeletedBooks(connection.publicKey) },
                 )
                 sectionHeader(engineTitle)
                 items(TtsEngineType.entries, key = { it.id }) { type ->
@@ -278,23 +274,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                     pendingDisconnect = null
                 },
                 onCancel = { pendingDisconnect = null },
-            )
-        }
-    }
-
-    deletedFor?.let { connection ->
-        ModalBottomSheet(
-            onDismissRequest = { deletedFor = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            DeletedBooksSheet(
-                tombstones = cloudTombstones.filter { it.publicKey == connection.publicKey },
-                availability = deletedAvailable,
-                loading = deletedLoading,
-                restoring = deletedRestoring,
-                error = deletedError,
-                onRestore = viewModel::restoreDeleted,
-                onRemove = viewModel::removeDeleted,
             )
         }
     }
@@ -585,110 +564,6 @@ private fun AddCloudLibrarySheet(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(stringResource(R.string.cloud_connect))
-        }
-    }
-}
-
-/** Список книг, удалённых из приложения: можно вернуть или убрать из списка. */
-@Composable
-private fun DeletedBooksSheet(
-    tombstones: List<ru.vtext.app.data.CloudTombstone>,
-    availability: Map<String, Boolean>,
-    loading: Boolean,
-    restoring: String?,
-    error: String?,
-    onRestore: (ru.vtext.app.data.CloudTombstone) -> Unit,
-    onRemove: (ru.vtext.app.data.CloudTombstone) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 24.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.deleted_books_title),
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(8.dp))
-        when {
-            loading && tombstones.isEmpty() -> Box(
-                Modifier.fillMaxWidth().padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                androidx.compose.material3.CircularProgressIndicator()
-            }
-            tombstones.isEmpty() -> Text(
-                text = stringResource(R.string.deleted_books_empty),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(24.dp),
-            )
-            else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                items(tombstones, key = { "${it.publicKey}\n${it.path}" }) { item ->
-                    val key = "${item.publicKey}\n${item.path}"
-                    val available = availability[key] == true
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = stringResource(
-                                if (available) R.string.deleted_book_available
-                                else R.string.deleted_book_missing,
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (available) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.error
-                            },
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (available) {
-                                TextButton(
-                                    onClick = { onRestore(item) },
-                                    enabled = restoring == null,
-                                ) {
-                                    if (restoring == key) {
-                                        androidx.compose.material3.CircularProgressIndicator(
-                                            Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                    } else {
-                                        Text(stringResource(R.string.deleted_book_restore))
-                                    }
-                                }
-                            } else {
-                                TextButton(
-                                    onClick = { onRemove(item) },
-                                    enabled = restoring == null,
-                                ) {
-                                    Text(stringResource(R.string.deleted_book_remove))
-                                }
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            }
-        }
-        error?.let { message ->
-            Text(
-                text = message,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            )
         }
     }
 }
