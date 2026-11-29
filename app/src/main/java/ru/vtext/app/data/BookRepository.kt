@@ -227,6 +227,10 @@ class BookRepository(private val context: Context) {
         displayName: String,
         format: BookFormat,
         input: InputStream,
+        cloudKey: String? = null,
+        cloudPath: String? = null,
+        cloudSize: Long = 0L,
+        cloudModified: String? = null,
     ): Book = withContext(Dispatchers.IO) {
         val id = UUID.randomUUID().toString()
         val dir = File(root, id).apply { mkdirs() }
@@ -242,6 +246,10 @@ class BookRepository(private val context: Context) {
             addedAt = System.currentTimeMillis(),
             preset = TextPreset.AUTO,
             chapterCount = 0,
+            cloudKey = cloudKey,
+            cloudPath = cloudPath,
+            cloudSize = cloudSize,
+            cloudModified = cloudModified,
         )
         writeMeta(dir, book)
         // В кэш не кладём: иначе loadBook вернёт книгу без глав и не разберёт файл.

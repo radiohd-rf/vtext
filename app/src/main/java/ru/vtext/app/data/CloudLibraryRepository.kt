@@ -573,15 +573,17 @@ class CloudLibraryRepository(
                 )
             }
             return temp.inputStream().use { input ->
-                val book = books.importStreamDeferred(item.name, format, input)
-                val tagged = book.copy(
+                // Метаданные облака пишем сразу при импорте: иначе фоновый
+                // прогрев успевает открыть книгу без cloudKey и удалить source.
+                val book = books.importStreamDeferred(
+                    displayName = item.name,
+                    format = format,
+                    input = input,
                     cloudKey = connection.publicKey,
                     cloudPath = item.path,
-                    cloudMissing = false,
                     cloudSize = item.sizeBytes,
                     cloudModified = item.modified,
                 )
-                books.saveMeta(tagged)
                 reportImport(
                     importId,
                     connection.publicKey,
@@ -590,7 +592,7 @@ class CloudLibraryRepository(
                     BookKind.TEXT,
                     100,
                 )
-                tagged
+                book
             }
         } finally {
             temp.delete()
@@ -645,7 +647,11 @@ class CloudLibraryRepository(
         existing: Book,
         item: CloudTextBook,
     ): Boolean {
-        val unchanged = existing.cloudSize == item.sizeBytes &&
+        val dir = books.bookDir(existing.id)
+        val hasSource = dir.listFiles()?.any { it.name.startsWith("source.") } == true
+        val hasCover = File(dir, "cover").isFile
+        val unchanged = hasSource && hasCover &&
+            existing.cloudSize == item.sizeBytes &&
             !item.modified.isNullOrBlank() &&
             existing.cloudModified == item.modified
         if (unchanged) {
