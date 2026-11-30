@@ -80,19 +80,6 @@ class SettingsViewModel(
 
     val cloudConnections = cloud.connections
     val cloudSyncStates = cloud.syncStates
-    val cloudTombstones = cloud.tombstones
-
-    private val _deletedAvailable = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    val deletedAvailable: StateFlow<Map<String, Boolean>> = _deletedAvailable.asStateFlow()
-
-    private val _deletedLoading = MutableStateFlow(false)
-    val deletedLoading: StateFlow<Boolean> = _deletedLoading.asStateFlow()
-
-    private val _deletedRestoring = MutableStateFlow<String?>(null)
-    val deletedRestoring: StateFlow<String?> = _deletedRestoring.asStateFlow()
-
-    private val _deletedError = MutableStateFlow<String?>(null)
-    val deletedError: StateFlow<String?> = _deletedError.asStateFlow()
 
     private val _cloudLinkError = MutableStateFlow<String?>(null)
     val cloudLinkError: StateFlow<String?> = _cloudLinkError.asStateFlow()
@@ -243,53 +230,6 @@ class SettingsViewModel(
 
     fun clearCloudLinkError() {
         _cloudLinkError.value = null
-    }
-
-    private fun tombstoneKey(publicKey: String, path: String): String = "$publicKey\n$path"
-
-    /** Проверяет, какие удалённые книги этой библиотеки ещё доступны в облаке. */
-    fun loadDeleted(publicKey: String) {
-        viewModelScope.launch {
-            _deletedError.value = null
-            _deletedLoading.value = true
-            try {
-                val available = cloud.availablePaths(setOf(publicKey))[publicKey].orEmpty()
-                _deletedAvailable.value = _deletedAvailable.value +
-                    cloud.tombstones.value
-                        .filter { it.publicKey == publicKey }
-                        .associate { tombstoneKey(it.publicKey, it.path) to (it.path in available) }
-            } finally {
-                _deletedLoading.value = false
-            }
-        }
-    }
-
-    fun restoreDeleted(tombstone: ru.vtext.app.data.CloudTombstone) {
-        val key = tombstoneKey(tombstone.publicKey, tombstone.path)
-        if (_deletedRestoring.value != null) return
-        viewModelScope.launch {
-            _deletedError.value = null
-            _deletedRestoring.value = key
-            try {
-                val result = cloud.restore(tombstone)
-                if (result.isFailure) {
-                    _deletedError.value = result.exceptionOrNull()?.message
-                        ?: "Не удалось вернуть книгу"
-                } else {
-                    _deletedAvailable.value = _deletedAvailable.value - key
-                }
-            } finally {
-                _deletedRestoring.value = null
-            }
-        }
-    }
-
-    fun removeDeleted(tombstone: ru.vtext.app.data.CloudTombstone) {
-        cloud.removeTombstone(tombstone.publicKey, tombstone.path)
-        _deletedAvailable.value = _deletedAvailable.value - tombstoneKey(
-            tombstone.publicKey,
-            tombstone.path,
-        )
     }
 
     fun syncCloud(publicKey: String) {

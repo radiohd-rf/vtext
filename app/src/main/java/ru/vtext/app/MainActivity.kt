@@ -32,10 +32,10 @@ import ru.vtext.app.ui.audio.AudioPlayerSettingsScreen
 import ru.vtext.app.ui.audio.AudioPlayerViewModel
 import ru.vtext.app.ui.audio.DownloadsScreen
 import ru.vtext.app.ui.book.BookScreen
-import ru.vtext.app.ui.library.LibraryScreen
+import ru.vtext.app.ui.MainTabsScreen
+import ru.vtext.app.ui.mybooks.MyBooksListScreen
 import ru.vtext.app.ui.pdf.PdfViewerScreen
 import ru.vtext.app.ui.reader.ReaderScreen
-import ru.vtext.app.ui.settings.DeletedBooksScreen
 import ru.vtext.app.ui.settings.SettingsScreen
 import ru.vtext.app.ui.update.UpdatePrompt
 import ru.vtext.app.data.ThemeMode
@@ -133,15 +133,31 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
         onBookConsumed()
     }
 
-    NavHost(navController = navController, startDestination = "library") {
-        composable("library") {
-            LibraryScreen(
-                onOpenBook = { bookId -> navController.navigate("reader/$bookId") },
-                onOpenAudio = { bookId -> navController.navigate("audio/$bookId") },
-                onSettings = { navController.navigate("settings") },
-                onContinueReading = { bookId, chapter, segment ->
+    NavHost(navController = navController, startDestination = "main") {
+        composable("main") {
+            MainTabsScreen(
+                onOpenText = { bookId -> navController.navigate("reader/$bookId") },
+                onContinueText = { bookId, chapter, segment ->
                     navController.navigate("reader/$bookId?chapter=$chapter&segment=$segment")
                 },
+                onOpenAudio = { bookId -> navController.navigate("audio/$bookId") },
+                onPlayAudio = { bookId ->
+                    navController.navigate("audio/$bookId?autoplay=true")
+                },
+                onOpenMyBooksList = { filter ->
+                    navController.navigate("my-books/$filter")
+                },
+            )
+        }
+        composable(
+            route = "my-books/{filter}",
+            arguments = listOf(navArgument("filter") { type = NavType.StringType }),
+        ) { entry ->
+            MyBooksListScreen(
+                filter = entry.arguments?.getString("filter").orEmpty(),
+                onBack = { navController.popBackStack() },
+                onOpenText = { bookId -> navController.navigate("reader/$bookId") },
+                onOpenAudio = { bookId -> navController.navigate("audio/$bookId") },
             )
         }
         composable(
@@ -214,10 +230,14 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
             )
         }
         composable(
-            route = "audio/{bookId}",
-            arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
+            route = "audio/{bookId}?autoplay={autoplay}",
+            arguments = listOf(
+                navArgument("bookId") { type = NavType.StringType },
+                navArgument("autoplay") { type = NavType.BoolType; defaultValue = false },
+            ),
         ) { entry ->
             val bookId = entry.arguments?.getString("bookId").orEmpty()
+            val autoPlay = entry.arguments?.getBoolean("autoplay") ?: false
             val context = LocalContext.current
             val container = (context.applicationContext as VtextApp).container
             val audioViewModel: AudioPlayerViewModel = viewModel(
@@ -233,6 +253,7 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
                 onSettings = { navController.navigate("settings") },
                 onPlayerSettings = { navController.navigate("audio-settings") },
                 settings = container.audioPlayerSettings,
+                autoPlay = autoPlay,
             )
         }
         composable("audio-settings") {
@@ -245,21 +266,7 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
             DownloadsScreen(onBack = { navController.popBackStack() })
         }
         composable("settings") {
-            SettingsScreen(
-                onBack = { navController.popBackStack() },
-                onDeletedBooks = { publicKey ->
-                    navController.navigate("deleted/${android.net.Uri.encode(publicKey)}")
-                },
-            )
-        }
-        composable(
-            route = "deleted/{publicKey}",
-            arguments = listOf(navArgument("publicKey") { type = NavType.StringType }),
-        ) { entry ->
-            DeletedBooksScreen(
-                publicKey = entry.arguments?.getString("publicKey").orEmpty(),
-                onBack = { navController.popBackStack() },
-            )
+            SettingsScreen(onBack = { navController.popBackStack() })
         }
     }
 }

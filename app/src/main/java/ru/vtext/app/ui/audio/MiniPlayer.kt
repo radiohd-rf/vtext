@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -117,6 +118,8 @@ fun MiniPlayer(
     onTogglePlay: () -> Unit,
     onRewind: () -> Unit,
     onDismiss: () -> Unit = {},
+    applyNavigationInsets: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     var offset by remember { mutableFloatStateOf(0f) }
     var widthPx by remember { mutableIntStateOf(0) }
@@ -137,8 +140,9 @@ fun MiniPlayer(
     }
 
     Box(
-        Modifier
+        modifier
             .fillMaxWidth()
+            .background(NavigationBarDefaults.containerColor)
             .onSizeChanged { widthPx = it.width },
     ) {
         Surface(
@@ -162,13 +166,19 @@ fun MiniPlayer(
                         },
                     )
                 },
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = NavigationBarDefaults.containerColor,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpen)
-                    .navigationBarsPadding()
+                    .then(
+                        if (applyNavigationInsets) {
+                            Modifier.navigationBarsPadding()
+                        } else {
+                            Modifier
+                        },
+                    )
                     .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -227,12 +237,12 @@ fun MiniPlayer(
 
 @Composable
 private fun RewindButton(seconds: Int, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(46.dp)) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 Icons.Default.Replay,
                 contentDescription = stringResource(R.string.player_rewind, seconds),
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(36.dp),
                 tint = MaterialTheme.colorScheme.onSurface,
             )
             Text(

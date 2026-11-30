@@ -13,11 +13,13 @@ enum class BookStatus {
     }
 }
 
-/** Пометки книги: избранное, статус и время последнего открытия. */
+/** Пометки книги: избранное, статус, время открытия и личная полка. */
 data class BookFlags(
     val favorite: Boolean = false,
     val status: BookStatus = BookStatus.NONE,
     val lastOpenedAt: Long = 0L,
+    /** Книга добавлена в «Мои книги» (у локальных книг это всегда так). */
+    val inMyBooks: Boolean = false,
 )
 
 /**
@@ -37,6 +39,7 @@ class BookFlagsStore(context: Context) {
                 key.startsWith(FAVORITE) -> ids += key.removePrefix(FAVORITE)
                 key.startsWith(STATUS) -> ids += key.removePrefix(STATUS)
                 key.startsWith(OPENED) -> ids += key.removePrefix(OPENED)
+                key.startsWith(MINE) -> ids += key.removePrefix(MINE)
             }
         }
         ids.forEach { id -> get(id).let { flags -> result[id] = flags } }
@@ -47,6 +50,7 @@ class BookFlagsStore(context: Context) {
         favorite = prefs.getBoolean(FAVORITE + bookId, false),
         status = BookStatus.fromId(prefs.getString(STATUS + bookId, null).orEmpty()),
         lastOpenedAt = prefs.getLong(OPENED + bookId, 0L),
+        inMyBooks = prefs.getBoolean(MINE + bookId, false),
     )
 
     fun setFavorite(bookId: String, value: Boolean) {
@@ -65,11 +69,34 @@ class BookFlagsStore(context: Context) {
         prefs.edit().putLong(OPENED + bookId, at).apply()
     }
 
+    fun setInMyBooks(bookId: String, value: Boolean) {
+        if (value) {
+            prefs.edit().putBoolean(MINE + bookId, true).apply()
+        } else {
+            prefs.edit().remove(MINE + bookId).apply()
+        }
+    }
+
+    /**
+     * Одноразовая миграция: до появления «Моих книг» домашним экраном была
+     * библиотека, поэтому все существующие облачные книги считаем добавленными.
+     * Новые книги из каталога после миграции требуют явного добавления.
+     */
+    fun migrateMyBooksOnce(bookIds: Collection<String>) {
+        if (prefs.getBoolean(MINE_MIGRATED, false)) return
+        val editor = prefs.edit()
+        bookIds.forEach { id ->
+            if (!prefs.contains(MINE + id)) editor.putBoolean(MINE + id, true)
+        }
+        editor.putBoolean(MINE_MIGRATED, true).apply()
+    }
+
     fun clear(bookId: String) {
         prefs.edit()
             .remove(FAVORITE + bookId)
             .remove(STATUS + bookId)
             .remove(OPENED + bookId)
+            .remove(MINE + bookId)
             .apply()
     }
 
@@ -77,5 +104,7 @@ class BookFlagsStore(context: Context) {
         const val FAVORITE = "fav_"
         const val STATUS = "status_"
         const val OPENED = "opened_"
+        const val MINE = "mine_"
+        const val MINE_MIGRATED = "mine_migrated"
     }
 }

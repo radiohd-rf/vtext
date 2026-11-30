@@ -1,6 +1,15 @@
 package ru.vtext.app.ui.audio
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color as AndroidColor
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,9 +41,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Refresh
@@ -81,11 +88,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,7 +111,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import ru.vtext.app.R
-import ru.vtext.app.data.AudioBookmarkStore
+import ru.vtext.app.ui.components.CircleArrowButton
 import ru.vtext.app.data.BookDownloads
 import ru.vtext.app.data.DownloadStatus
 import ru.vtext.app.data.TrackDownload
@@ -113,6 +128,7 @@ fun AudioPlayerScreen(
     onSettings: () -> Unit,
     onPlayerSettings: () -> Unit,
     settings: ru.vtext.app.data.AudioPlayerSettingsStore,
+    autoPlay: Boolean = false,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val backSkipMs by settings.backSkipMs.collectAsStateWithLifecycle()
@@ -141,12 +157,11 @@ fun AudioPlayerScreen(
             kotlinx.coroutines.delay(1000)
         }
     }
-    LaunchedEffect(bookId) { viewModel.load(bookId) }
+    LaunchedEffect(bookId) { viewModel.load(bookId, autoPlay) }
 
     var showSpeed by remember { mutableStateOf(false) }
     var showChapters by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
-    var showBookmarks by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showRemoveDownloads by remember { mutableStateOf(false) }
 
@@ -180,12 +195,11 @@ fun AudioPlayerScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.Default.KeyboardArrowDown,
-                            contentDescription = stringResource(R.string.collapse),
-                        )
-                    }
+                    CircleArrowButton(
+                        onClick = onBack,
+                        iconRes = R.drawable.ic_collapse_circle,
+                        contentDescription = stringResource(R.string.collapse),
+                    )
                 },
                 actions = {
                     if (state.audioPublicKey != null) {
@@ -202,9 +216,6 @@ fun AudioPlayerScreen(
                                 }
                             },
                         )
-                    }
-                    IconButton(onClick = { showBookmarks = true }) {
-                        Icon(Icons.Default.BookmarkBorder, contentDescription = "Закладки")
                     }
                     Box {
                         IconButton(onClick = { showMenu = true }) {
@@ -242,7 +253,7 @@ fun AudioPlayerScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
+                    containerColor = Color.Transparent,
                 ),
             )
         },
@@ -254,110 +265,122 @@ fun AudioPlayerScreen(
             return@Scaffold
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(8.dp))
-            // Постер крупный: доля ширины экрана, но не больше 320 dp.
-            Cover(
-                state,
-                Modifier
-                    .fillMaxWidth(0.68f)
-                    .widthIn(max = 320.dp),
+        Box(Modifier.fillMaxSize()) {
+            // Подсветка стены «как Ambilight»: лежит под всем содержимым,
+            // поэтому доходит и до шапки, и до кнопок управления.
+            AmbilightBackdrop(
+                coverPath = state.coverPath,
+                contentPadding = padding,
+                modifier = Modifier.fillMaxSize(),
             )
-
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text = state.chapterTitle ?: state.title.orEmpty(),
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!state.author.isNullOrBlank()) {
-                Text(
-                    text = state.author.orEmpty(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (showBookRemaining) {
-                Text(
-                    text = "До конца книги: " +
-                        formatBookRemaining((bookRemaining / speedFactor).toLong()),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-
-            Spacer(Modifier.weight(1f))
-            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-                Transport(state, viewModel, backSkipMs, forwardSkipMs)
-            }
-            Spacer(Modifier.height(18.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val speedIsDefault = SpeedPolicy.snap(state.speed) == 1f
-                AssistChip(
-                    onClick = { showSpeed = true },
-                    label = { Text(SpeedPolicy.chipLabel(state.speed)) },
-                    colors = AssistChipDefaults.assistChipColors(
-                        labelColor = if (speedIsDefault) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.primary
+                Spacer(Modifier.height(8.dp))
+                // Постер крупный: доля ширины экрана, но не больше 320 dp.
+                Cover(
+                    state,
+                    Modifier
+                        .fillMaxWidth(0.68f)
+                        .widthIn(max = 320.dp),
+                )
+
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = state.chapterTitle ?: state.title.orEmpty(),
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!state.author.isNullOrBlank()) {
+                    Text(
+                        text = state.author.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (showBookRemaining) {
+                    Text(
+                        text = "До конца книги: " +
+                            formatBookRemaining((bookRemaining / speedFactor).toLong()),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+
+                Spacer(Modifier.weight(1f))
+                Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                    Transport(state, viewModel, backSkipMs, forwardSkipMs)
+                }
+                Spacer(Modifier.height(18.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val speedIsDefault = SpeedPolicy.snap(state.speed) == 1f
+                    AssistChip(
+                        onClick = { showSpeed = true },
+                        label = { Text(SpeedPolicy.chipLabel(state.speed)) },
+                        border = null,
+                        colors = AssistChipDefaults.assistChipColors(
+                            labelColor = if (speedIsDefault) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        ),
+                    )
+                    AssistChip(
+                        onClick = { showChapters = true },
+                        label = { Text("Глава ${state.chapterIndex + 1}") },
+                        leadingIcon = {
+                            Icon(Icons.AutoMirrored.Filled.List, null, Modifier.size(18.dp))
                         },
-                    ),
-                )
-                AssistChip(
-                    onClick = { showChapters = true },
-                    label = { Text("Глава ${state.chapterIndex + 1}") },
-                    leadingIcon = {
-                        Icon(Icons.AutoMirrored.Filled.List, null, Modifier.size(18.dp))
-                    },
-                    colors = AssistChipDefaults.assistChipColors(
-                        leadingIconContentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                )
-                val sleepActive =
-                    state.sleepTimerMinutes != null || state.sleepUntilChapterEnd
-                AssistChip(
-                    onClick = { showSleep = true },
-                    label = {
-                        when {
-                            state.sleepTimerMinutes != null ->
-                                Text(formatCountdown(sleepRemaining))
-                            state.sleepUntilChapterEnd ->
-                                Text(formatCountdown((chapterRemaining / speedFactor).toLong()))
-                            else -> Icon(
-                                Icons.Default.Alarm,
-                                contentDescription = "Сон",
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    },
-                    colors = AssistChipDefaults.assistChipColors(
-                        labelColor = if (sleepActive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
+                        border = null,
+                        colors = AssistChipDefaults.assistChipColors(
+                            leadingIconContentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    )
+                    val sleepActive =
+                        state.sleepTimerMinutes != null || state.sleepUntilChapterEnd
+                    AssistChip(
+                        onClick = { showSleep = true },
+                        label = {
+                            when {
+                                state.sleepTimerMinutes != null ->
+                                    Text(formatCountdown(sleepRemaining))
+                                state.sleepUntilChapterEnd ->
+                                    Text(formatCountdown((chapterRemaining / speedFactor).toLong()))
+                                else -> Icon(
+                                    Icons.Default.Alarm,
+                                    contentDescription = "Сон",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         },
-                    ),
-                )
+                        border = null,
+                        colors = AssistChipDefaults.assistChipColors(
+                            labelColor = if (sleepActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                    Progress(state, onSeek = viewModel::seekTo)
+                }
+                Spacer(Modifier.height(20.dp))
             }
-            Spacer(Modifier.height(14.dp))
-            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-                Progress(state, onSeek = viewModel::seekTo)
-            }
-            Spacer(Modifier.height(20.dp))
         }
     }
 
@@ -390,20 +413,6 @@ fun AudioPlayerScreen(
             onTimer = { viewModel.setSleepTimer(it) },
             onChapterEnd = { viewModel.sleepUntilChapterEnd() },
             onDismiss = { showSleep = false },
-        )
-    }
-    if (showBookmarks) {
-        BookmarksSheet(
-            state = state,
-            onAdd = {
-                viewModel.addBookmark(state.chapterTitle.orEmpty())
-            },
-            onJump = {
-                viewModel.jumpToBookmark(it)
-                showBookmarks = false
-            },
-            onRemove = viewModel::removeBookmark,
-            onDismiss = { showBookmarks = false },
         )
     }
     if (showRemoveDownloads) {
@@ -534,6 +543,197 @@ private fun Cover(state: AudioPlayerState, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Подсветка позади всего плеера, как Ambilight у телевизора. Живёт отдельным
+ * полноэкранным слоем под содержимым, поэтому доходит и до шапки, и до кнопок,
+ * и ничего не обрезается границами постера.
+ */
+@Composable
+private fun AmbilightBackdrop(
+    coverPath: String?,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    val glow = remember(coverPath) { ambilightGlow(coverPath) } ?: return
+    val transition = rememberInfiniteTransition(label = "ambilight")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(7000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "ambilightPhase",
+    )
+    BoxWithConstraints(modifier) {
+        val density = LocalDensity.current
+        // Геометрия постера: он занимает 68 % ширины (не больше 320 dp)
+        // и стоит сразу под шапкой.
+        val posterWidth = with(density) { maxWidth.toPx() * 0.68f }.coerceAtMost(
+            with(density) { 320.dp.toPx() },
+        )
+        val posterHeight = posterWidth * 1.5f
+        val centerX = with(density) { maxWidth.toPx() } / 2f
+        val centerY = with(density) { contentPadding.calculateTopPadding().toPx() } +
+            with(density) { 8.dp.toPx() } + posterHeight / 2f
+        val center = Offset(centerX, centerY)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                    alpha = 0.62f + 0.16f * phase
+                }
+                .ambilightFade(center = center, radius = posterHeight * 1.08f)
+                .blur(46.dp),
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val tint = glow.tint
+                val alpha = 0.30f + 0.08f * phase
+                // Мягкие пятна цвета обложки — свет во все стороны одинаково.
+                drawCircle(
+                    color = tint.copy(alpha = alpha),
+                    radius = posterWidth * 0.95f,
+                    center = Offset(center.x - posterWidth * 0.62f, center.y),
+                )
+                drawCircle(
+                    color = tint.copy(alpha = alpha),
+                    radius = posterWidth * 0.95f,
+                    center = Offset(center.x + posterWidth * 0.62f, center.y),
+                )
+                drawCircle(
+                    color = tint.copy(alpha = alpha * 0.95f),
+                    radius = posterWidth * 1.05f,
+                    center = Offset(center.x, center.y + posterHeight * 0.52f),
+                )
+                drawCircle(
+                    color = tint.copy(alpha = alpha * 0.8f),
+                    radius = posterWidth * 0.8f,
+                    center = Offset(center.x, center.y - posterHeight * 0.45f),
+                )
+                // Сама обложка: где у неё яркие места, там свет ярче и другого
+                // оттенка — как в настоящем Ambilight.
+                val width = (posterWidth * 2f).toInt()
+                val height = (posterHeight * 2f).toInt()
+                drawImage(
+                    image = glow.image,
+                    dstOffset = androidx.compose.ui.unit.IntOffset(
+                        (center.x - width / 2f).toInt(),
+                        (center.y - height / 2f).toInt(),
+                    ),
+                    dstSize = androidx.compose.ui.unit.IntSize(width, height),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Гасит свечение к краям: чем дальше от постера, тем прозрачнее, поэтому
+ * у размытого пятна нет резкой границы.
+ */
+private fun Modifier.ambilightFade(center: Offset, radius: Float): Modifier = drawWithContent {
+    drawContent()
+    drawRect(
+        brush = Brush.radialGradient(
+            0f to Color.White,
+            0.38f to Color.White,
+            1f to Color.Transparent,
+            center = center,
+            radius = radius,
+        ),
+        blendMode = BlendMode.DstIn,
+    )
+}
+
+/**
+ * Свечение постера: растянутая копия обложки и её доминирующий цвет.
+ */
+private data class AmbilightGlow(val image: ImageBitmap, val tint: Color)
+
+/**
+ * Уменьшенная копия обложки для эффекта Ambilight (идея из статьи
+ * expensive.toys/blog/ambilight-effect): насыщенность поднята, тёмные пиксели
+ * погашены в прозрачность. Растянутая и размытая, такая копия даёт цветное
+ * свечение только там, где на обложке есть яркие места — как подсветка стены
+ * за телевизором.
+ */
+private fun ambilightGlow(path: String?): AmbilightGlow? {
+    if (path == null) return null
+    val options = BitmapFactory.Options().apply { inSampleSize = 8 }
+    val source = runCatching { BitmapFactory.decodeFile(path, options) }.getOrNull() ?: return null
+    val width = 24
+    val height = 36
+    val small = Bitmap.createScaledBitmap(source, width, height, true)
+    if (small !== source) source.recycle()
+    val pixels = IntArray(width * height)
+    small.getPixels(pixels, 0, width, 0, 0, width, height)
+    small.recycle()
+    val hsv = FloatArray(3)
+
+    // Доминирующий цвет обложки — по насыщенным пикселям. Нужен, чтобы
+    // белые участки (бумага, блики) тоже светились цветом, а не пропадали
+    // на светлом фоне: иначе свечение снизу выглядело бы «срезанным».
+    var sumR = 0.0
+    var sumG = 0.0
+    var sumB = 0.0
+    var sumWeight = 0.0
+    for (pixel in pixels) {
+        if (AndroidColor.alpha(pixel) < 128) continue
+        val red = AndroidColor.red(pixel)
+        val green = AndroidColor.green(pixel)
+        val blue = AndroidColor.blue(pixel)
+        AndroidColor.RGBToHSV(red, green, blue, hsv)
+        val weight = (hsv[1] * hsv[2]).toDouble()
+        sumR += red * weight
+        sumG += green * weight
+        sumB += blue * weight
+        sumWeight += weight
+    }
+    val dominant = FloatArray(3)
+    if (sumWeight > 0.0) {
+        AndroidColor.RGBToHSV(
+            (sumR / sumWeight).toInt(),
+            (sumG / sumWeight).toInt(),
+            (sumB / sumWeight).toInt(),
+            dominant,
+        )
+    }
+
+    for (index in pixels.indices) {
+        val pixel = pixels[index]
+        if (AndroidColor.alpha(pixel) < 128) {
+            pixels[index] = 0
+            continue
+        }
+        AndroidColor.RGBToHSV(
+            AndroidColor.red(pixel),
+            AndroidColor.green(pixel),
+            AndroidColor.blue(pixel),
+            hsv,
+        )
+        if (sumWeight > 0.0 && hsv[1] < 0.18f) {
+            hsv[0] = dominant[0]
+            hsv[1] = (dominant[1] * 0.75f).coerceIn(0f, 1f)
+        }
+        hsv[1] = (hsv[1] * 2.2f).coerceIn(0f, 1f)
+        hsv[2] = (hsv[2] * 1.05f).coerceIn(0f, 1f)
+        val alpha = ((hsv[2] - 0.30f) / 0.25f).coerceIn(0f, 1f)
+        val color = AndroidColor.HSVToColor(hsv)
+        pixels[index] = (color and 0x00FFFFFF) or ((alpha * 255f).toInt() shl 24)
+    }
+    val image = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    val tint = if (sumWeight > 0.0) {
+        val tintHsv = floatArrayOf(dominant[0], dominant[1], dominant[2])
+        tintHsv[1] = (tintHsv[1] * 1.15f).coerceIn(0f, 1f)
+        tintHsv[2] = tintHsv[2].coerceIn(0.35f, 0.8f)
+        Color(AndroidColor.HSVToColor(tintHsv))
+    } else {
+        Color.Gray
+    }
+    return AmbilightGlow(image.asImageBitmap(), tint)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Progress(state: AudioPlayerState, onSeek: (Long) -> Unit) {
@@ -596,12 +796,12 @@ private fun Progress(state: AudioPlayerState, onSeek: (Long) -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = AudioBookmarkStore.formatTime(shown),
+                text = formatTime(shown),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "-" + AudioBookmarkStore.formatTime((duration - shown).coerceAtLeast(0L)),
+                text = "-" + formatTime((duration - shown).coerceAtLeast(0L)),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -730,7 +930,7 @@ private fun ChaptersSheet(
                             )
                             val details = buildString {
                                 if (track.durationMs > 0L) {
-                                    append(AudioBookmarkStore.formatTime(track.durationMs))
+                                    append(formatTime(track.durationMs))
                                 }
                                 if (track.sizeBytes > 0L) {
                                     if (isNotEmpty()) append(" · ")
@@ -1004,65 +1204,6 @@ private data class SleepOption(
 )
 
 private val SLEEP_MINUTES = listOf(5, 10, 15, 20, 30, 40, 50, 60)
-
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BookmarksSheet(
-    state: AudioPlayerState,
-    onAdd: () -> Unit,
-    onJump: (ru.vtext.app.data.AudioBookmark) -> Unit,
-    onRemove: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Закладки",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onAdd) { Text("Добавить") }
-            }
-            if (state.bookmarks.isEmpty()) {
-                Text(
-                    text = "Пока пусто. Закладка сохраняет главу и время.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                items(state.bookmarks) { bookmark ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = bookmark.label,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "Глава " + (bookmark.chapterIndex + 1) + " · " +
-                                    AudioBookmarkStore.formatTime(bookmark.positionMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TextButton(onClick = { onJump(bookmark) }) { Text("Перейти") }
-                        TextButton(onClick = { onRemove(bookmark.id) }) { Text("Удалить") }
-                    }
-                }
-            }
-        }
-    }
-}
 
 /** Обратный отсчёт для кнопки сна: «14:59», «0:00». */
 private fun formatCountdown(millis: Long): String {

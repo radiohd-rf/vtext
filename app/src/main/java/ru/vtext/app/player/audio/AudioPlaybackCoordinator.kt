@@ -25,8 +25,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import ru.vtext.app.data.AudioBookmark
-import ru.vtext.app.data.AudioBookmarkStore
 import ru.vtext.app.data.AudioDownloadManager
 import ru.vtext.app.data.AudioProgressStore
 import ru.vtext.app.data.AudioRepository
@@ -55,7 +53,6 @@ data class AudioPlayerState(
     val sleepUntilChapterEnd: Boolean = false,
     /** Момент окончания таймера сна (мс с эпохи); null — таймер не задан. */
     val sleepEndsAt: Long? = null,
-    val bookmarks: List<AudioBookmark> = emptyList(),
     val error: String? = null,
     /** Публичная ссылка Яндекс.Диска для онлайн-книги; null у локальных. */
     val audioPublicKey: String? = null,
@@ -76,7 +73,6 @@ class AudioPlaybackCoordinator(
     private val audio: AudioRepository,
     private val progress: AudioProgressStore,
     private val settings: PlaybackSettingsStore,
-    private val bookmarkStore: AudioBookmarkStore,
     private val yandex: YandexDiskClient,
     private val downloads: AudioDownloadManager,
     private val bookSettings: BookSettingsStore = BookSettingsStore(context),
@@ -239,7 +235,6 @@ class AudioPlaybackCoordinator(
                 positionMs = startPosition,
                 durationMs = tracks[startChapter].durationMs,
                 speed = speed,
-                bookmarks = bookmarkStore.bookmarks(bookId),
                 audioPublicKey = book.audioPublicKey,
             )
 
@@ -499,29 +494,6 @@ class AudioPlaybackCoordinator(
                 sleepEndsAt = null,
             )
         }
-    }
-
-    fun addBookmark(label: String): AudioBookmark? {
-        val current = _state.value
-        val bookId = current.bookId ?: return null
-        val bookmark = bookmarkStore.add(
-            bookId = bookId,
-            chapterIndex = current.chapterIndex,
-            positionMs = current.positionMs,
-            label = label,
-        )
-        _state.update { it.copy(bookmarks = bookmarkStore.bookmarks(bookId)) }
-        return bookmark
-    }
-
-    fun removeBookmark(id: String) {
-        val bookId = _state.value.bookId ?: return
-        bookmarkStore.remove(bookId, id)
-        _state.update { it.copy(bookmarks = bookmarkStore.bookmarks(bookId)) }
-    }
-
-    fun jumpToBookmark(bookmark: AudioBookmark) {
-        player.seekTo(bookmark.chapterIndex, bookmark.positionMs)
     }
 
     /** Останавливает плеер, если сейчас играет указанная книга. */

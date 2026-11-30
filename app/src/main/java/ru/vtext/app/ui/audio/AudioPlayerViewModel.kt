@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.launch
-import ru.vtext.app.data.AudioBookmark
 import ru.vtext.app.data.AudioDownloadManager
 import ru.vtext.app.player.audio.AudioPlaybackCoordinator
 import ru.vtext.app.player.audio.AudioPlayerState
@@ -24,6 +23,7 @@ class AudioPlayerViewModel(
         if (state.value.bookId == bookId) {
             // Уже открыта: перечитываем папку — могли добавить новые файлы.
             coordinator.refreshTracks(bookId)
+            if (autoPlay && !state.value.isPlaying) coordinator.togglePlay()
             return
         }
         coordinator.load(bookId, autoPlay)
@@ -47,11 +47,7 @@ class AudioPlayerViewModel(
 
     fun sleepUntilChapterEnd() = coordinator.setSleepUntilChapterEnd()
 
-    fun addBookmark(label: String) = coordinator.addBookmark(label)
 
-    fun removeBookmark(id: String) = coordinator.removeBookmark(id)
-
-    fun jumpToBookmark(bookmark: AudioBookmark) = coordinator.jumpToBookmark(bookmark)
 
     /** Ставит в очередь всю книгу (уже скачанное пропускается). */
     fun downloadBook() {

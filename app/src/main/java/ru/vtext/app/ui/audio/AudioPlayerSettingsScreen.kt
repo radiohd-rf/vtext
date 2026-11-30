@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import ru.vtext.app.R
+import ru.vtext.app.ui.components.CircleArrowButton
 import ru.vtext.app.VtextApp
 import ru.vtext.app.data.AudioPlayerSettingsStore
 
@@ -80,12 +81,11 @@ fun AudioPlayerSettingsScreen(
             CenterAlignedTopAppBar(
                 title = { Text(stringResource(R.string.player_settings_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back),
-                        )
-                    }
+                    CircleArrowButton(
+                        onClick = onBack,
+                        iconRes = R.drawable.ic_back_circle,
+                        contentDescription = stringResource(R.string.back),
+                    )
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,

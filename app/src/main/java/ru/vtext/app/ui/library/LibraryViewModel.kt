@@ -8,8 +8,11 @@ import java.text.Collator
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -21,10 +24,12 @@ import ru.vtext.app.data.AudioRepository
 import ru.vtext.app.data.BookFlags
 import ru.vtext.app.data.BookFlagsStore
 import ru.vtext.app.data.BookRepository
-import ru.vtext.app.data.CloudLibraryRepository
+import ru.vtext.app.data.BookDownloads
 import ru.vtext.app.data.BookStatus
 import ru.vtext.app.data.ProgressStore
 import ru.vtext.app.data.ReadingStatsStore
+import ru.vtext.app.data.TextDownload
+import ru.vtext.app.data.TextDownloadManager
 import ru.vtext.app.domain.model.Book
 import ru.vtext.app.domain.model.BookKind
 import ru.vtext.app.domain.model.AudioTrack
@@ -32,8 +37,15 @@ import ru.vtext.app.domain.model.TextPreset
 import ru.vtext.app.player.PlaybackCoordinator
 
 /** Позиция чтения для карточки в библиотеке: глава и фрагмент. */
-data class ReadingPosition(val chapter: Int, val segment: Int, val percent: Int = 0) {
-    val started: Boolean get() = percent > 0 || chapter > 0 || segment > 0
+data class ReadingPosition(
+    val chapter: Int,
+    val segment: Int,
+    val percent: Int = 0,
+    /** Для аудио: время внутри главы > 0, даже если процент округлился в 0. */
+    val hasProgress: Boolean = false,
+) {
+    val started: Boolean
+        get() = hasProgress || percent > 0 || chapter > 0 || segment > 0
 }
 
 enum class LibrarySort {
@@ -75,10 +87,32 @@ data class LibraryUiState(
     val selected: Set<String> = emptySet(),
     /** Локальные книги, для которых в фоне собирается EPUB: id -> проценты. */
     val preparing: Map<String, Int> = emptyMap(),
+    /** Скачивание текстовых книг из облака: id -> прогресс. */
+    val textDownloads: Map<String, TextDownload> = emptyMap(),
+    /** Скачивание дорожек облачных аудиокниг: id -> состояние. */
+    val audioDownloads: Map<String, BookDownloads> = emptyMap(),
+    /** Текстовые книги, чьё содержимое уже лежит на устройстве. */
+    val downloaded: Set<String> = emptySet(),
+    /** Книги с локальным содержимым (текст готов, аудио скачано целиком). */
+    val onDevice: Set<String> = emptySet(),
+    /** Последняя читаемая книга для большой карточки. */
+    val openBook: Book? = null,
+    /** Недавно открытые книги для карусели (без открытой книги). */
+    val recentBooks: List<Book> = emptyList(),
     /** Статистика чтения: сегодня, дни месяца, серия. */
     val stats: LibraryStats? = null,
     val error: String? = null,
 ) {
+    /** Личная полка: локальные книги и добавленные из каталога. */
+    val myBooks: List<Book>
+        get() = books
+            .filter { isMine(it) }
+            .sortedWith(sort.comparator(flags))
+
+    /** Облачный каталог: всё, что пришло из подключённых папок. */
+    val catalogBooks: List<Book>
+        get() = books.filter { it.cloudKey != null }
+
     /** Книги после поиска, фильтра и сортировки — то, что видно в списке. */
     val visibleBooks: List<Book>
         get() = books
@@ -87,10 +121,30 @@ data class LibraryUiState(
             }
             .sortedWith(sort.comparator(flags))
 
+    /** Результаты поиска по названию и автору. */
+    fun searchBooks(value: String): List<Book> {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return books
+            .filter {
+                it.title.contains(trimmed, ignoreCase = true) ||
+                    it.author?.contains(trimmed, ignoreCase = true) == true
+            }
+            .sortedWith(LibrarySort.RECENT.comparator(flags))
+    }
+
     val hasQuery: Boolean get() = query.isNotBlank()
 
     /** Режим выбора: хотя бы одна книга отмечена. */
     val selecting: Boolean get() = selected.isNotEmpty()
+
+    /** Книга на личной полке. */
+    fun isMine(book: Book): Boolean =
+        book.cloudKey == null || flags[book.id]?.inMyBooks == true
+
+    /** Содержимое книги есть на устройстве (локальные книги — всегда). */
+    fun isLocal(book: Book): Boolean =
+        book.kind != BookKind.TEXT || book.cloudKey == null || book.id in downloaded
 
     fun flagsOf(book: Book): BookFlags = flags[book.id] ?: BookFlags()
 
@@ -108,7 +162,7 @@ private fun LibraryFilter.matches(flags: BookFlags): Boolean = when (this) {
     LibraryFilter.READ -> flags.status == BookStatus.READ
 }
 
-private fun LibrarySort.comparator(flags: Map<String, BookFlags>): Comparator<Book> = when (this) {
+internal fun LibrarySort.comparator(flags: Map<String, BookFlags>): Comparator<Book> = when (this) {
     // «Недавние» — по времени последнего открытия; если книгу ещё не
     // открывали, берём дату добавления.
     LibrarySort.RECENT -> compareByDescending { book ->
@@ -131,13 +185,18 @@ class LibraryViewModel(
     private val bookFlagsStore: BookFlagsStore,
     private val annotationStore: AnnotationStore,
     private val pdfNotesStore: ru.vtext.app.ui.pdf.PdfNotesStore,
-    private val cloudLibrary: CloudLibraryRepository,
     private val audioDownloads: AudioDownloadManager,
+    private val textDownloads: TextDownloadManager,
     private val readingStats: ReadingStatsStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
     val state: StateFlow<LibraryUiState> = _state.asStateFlow()
+
+    /** Книгу открыть сразу после того, как она скачается (тап по облачной карточке). */
+    private val pendingOpen = mutableSetOf<String>()
+    private val _openAfterDownload = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val openAfterDownload: SharedFlow<String> = _openAfterDownload.asSharedFlow()
 
     /** Перечитывание идёт; повторные запросы (их много при синке) склеиваем. */
     private var refreshing = false
@@ -149,6 +208,33 @@ class LibraryViewModel(
         viewModelScope.launch {
             repository.prepareProgress.collect { map ->
                 _state.update { it.copy(preparing = map) }
+            }
+        }
+        // Скачивание текстов из облака: проценты в строке книги.
+        viewModelScope.launch {
+            textDownloads.states.collect { map ->
+                _state.update { it.copy(textDownloads = map) }
+            }
+        }
+        // Скачивание дорожек аудиокниг: кнопка «Скачать» в строке и её прогресс.
+        viewModelScope.launch {
+            audioDownloads.states.collect { map ->
+                _state.update { it.copy(audioDownloads = map) }
+            }
+        }
+        viewModelScope.launch {
+            textDownloads.results.collect { result ->
+                if (result.success) {
+                    refresh()
+                    if (pendingOpen.remove(result.bookId)) {
+                        _openAfterDownload.tryEmit(result.bookId)
+                    }
+                } else {
+                    pendingOpen.remove(result.bookId)
+                    _state.update {
+                        it.copy(error = result.error ?: "Не удалось скачать книгу")
+                    }
+                }
             }
         }
     }
@@ -164,13 +250,59 @@ class LibraryViewModel(
                 // Спиннер только пока книг нет: при возврате в список он уже на экране.
                 _state.update { it.copy(loading = it.books.isEmpty()) }
                 val books = repository.listBooks()
+                // Один раз после обновления: всё, что уже было в библиотеке,
+                // считаем добавленным в «Мои книги».
+                bookFlagsStore.migrateMyBooksOnce(
+                    books.filter { it.cloudKey != null }.map { it.id },
+                )
                 val ids = books.mapTo(HashSet()) { it.id }
+                val downloaded = repository.downloadedTextIds(books)
+                val positions = readPositions(books)
+                val flags = bookFlagsStore.all()
+                // Отметки о скачанных дорожках нужны и для «На устройстве»,
+                // и для шторки действий; seed дешёвый (читает tracks.json).
+                books.filter { it.kind == BookKind.AUDIO }
+                    .forEach { book ->
+                        runCatching {
+                            audioDownloads.seed(book.id, audioRepository.tracks(book.id))
+                        }
+                    }
+                val onDevice = books
+                    .filter { isOnDevice(it, downloaded) }
+                    .mapTo(HashSet()) { it.id }
+                val candidates = books
+                    .filter { book ->
+                        val started = positions[book.id]?.started == true
+                        val opened = (flags[book.id]?.lastOpenedAt ?: 0L) > 0L
+                        val local = when {
+                            book.cloudKey == null -> true
+                            // Текст должен быть разобран, иначе отрывок не показать.
+                            book.kind == BookKind.TEXT -> book.id in downloaded
+                            // Аудиокнигу можно слушать онлайн — она не обязана быть скачана.
+                            else -> true
+                        }
+                        // «Недавно открытые» — про активность, а не про полку:
+                        // книга из каталога, которую слушали/читали, тоже попадает сюда.
+                        // `started` — страховка для старых установок, где прогресс есть,
+                        // а метки открытия ещё не было.
+                        (opened || started) && local
+                    }
+                    .sortedByDescending {
+                        (flags[it.id]?.lastOpenedAt ?: 0L).takeIf { at -> at > 0L }
+                            ?: it.addedAt
+                    }
+                val openBook = candidates.firstOrNull()
+                val recentBooks = candidates.drop(1).take(RECENT_LIMIT)
                 _state.update {
                     it.copy(
                         loading = false,
                         books = books,
-                        positions = readPositions(books),
-                        flags = bookFlagsStore.all(),
+                        positions = positions,
+                        flags = flags,
+                        downloaded = downloaded,
+                        onDevice = onDevice,
+                        openBook = openBook,
+                        recentBooks = recentBooks,
                         stats = LibraryStats(
                             minutesToday = readingStats.minutesToday(),
                             daysThisMonth = readingStats.daysThisMonth(),
@@ -179,13 +311,6 @@ class LibraryViewModel(
                         selected = it.selected.filterTo(HashSet()) { id -> id in ids },
                     )
                 }
-                // Отметки о скачанных дорожках нужны шторке действий в библиотеке.
-                books.filter { it.kind == BookKind.AUDIO && it.audioPublicKey != null }
-                    .forEach { book ->
-                        runCatching {
-                            audioDownloads.seed(book.id, audioRepository.tracks(book.id))
-                        }
-                    }
                 // Обложки, которых ещё нет, достаём в фоне и тихо подставляем.
                 if (repository.ensureCovers()) {
                     val updated = repository.listBooks()
@@ -209,6 +334,15 @@ class LibraryViewModel(
         }
     }
 
+    /** Книга целиком лежит на устройстве: текст разобран, аудио скачано. */
+    private fun isOnDevice(book: Book, downloaded: Set<String>): Boolean = when {
+        book.cloudKey == null -> true
+        book.kind == BookKind.TEXT -> book.id in downloaded
+        book.chapterCount > 0 ->
+            audioDownloads.stateOf(book.id).done.size >= book.chapterCount
+        else -> false
+    }
+
     fun import(uris: List<android.net.Uri>, preset: TextPreset = TextPreset.AUTO) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
@@ -217,7 +351,7 @@ class LibraryViewModel(
             var lastError: String? = null
             uris.forEachIndexed { index, uri ->
                 try {
-                    repository.importWithProgress(uri, preset) { percent ->
+                    val imported = repository.importWithProgress(uri, preset) { percent ->
                         _state.update { state ->
                             state.copy(
                                 imports = state.imports.map {
@@ -226,6 +360,8 @@ class LibraryViewModel(
                             )
                         }
                     }
+                    // Новая книга сразу становится «открытой» на главной.
+                    bookFlagsStore.markOpened(imported.id)
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (error: Throwable) {
@@ -250,6 +386,7 @@ class LibraryViewModel(
                     error = lastError,
                 )
             }
+            refresh()
         }
     }
 
@@ -275,7 +412,41 @@ class LibraryViewModel(
 
     /** Удалить с устройства все скачанные файлы книги. */
     fun removeAudioDownloads(bookId: String) {
-        viewModelScope.launch { audioDownloads.removeAll(bookId) }
+        viewModelScope.launch {
+            audioDownloads.removeAll(bookId)
+            refresh()
+        }
+    }
+
+    /**
+     * Скачать текстовую книгу из облака и разобрать её в EPUB.
+     * @param openWhenDone открыть читалку, когда файл будет готов.
+     */
+    fun downloadText(book: Book, openWhenDone: Boolean = false) {
+        // Содержимое уже на устройстве — качать нечего, просто открываем.
+        if (_state.value.isLocal(book)) {
+            if (openWhenDone) _openAfterDownload.tryEmit(book.id)
+            return
+        }
+        if (openWhenDone) pendingOpen += book.id
+        textDownloads.download(book)
+    }
+
+    fun cancelTextDownload(bookId: String) {
+        pendingOpen.remove(bookId)
+        textDownloads.cancel(bookId)
+    }
+
+    /** Удалить скачанное содержимое облачной книги, оставив её в библиотеке. */
+    fun removeTextDownload(book: Book) {
+        viewModelScope.launch {
+            textDownloads.cancel(book.id)
+            // Если книга сейчас озвучивается, останавливаем: текста на устройстве
+            // больше нет, и следующий фрагмент взять неоткуда.
+            playback.clearIfBook(book.id)
+            repository.removeDownloadedText(book.id)
+            refresh()
+        }
     }
 
     /**
@@ -288,7 +459,14 @@ class LibraryViewModel(
         viewModelScope.launch {
             _state.update { it.copy(imports = listOf(ImportTask(0, BookKind.AUDIO)), error = null) }
             val error = try {
-                audioRepository.import(uris, asOneBook)
+                val imported = audioRepository.import(uris, asOneBook)
+                // Последняя добавленная книга станет «Открытой», предыдущие —
+                // в «Недавно открытые». Метки времени чуть разные, чтобы
+                // порядок не зависел от совпадения миллисекунд.
+                val now = System.currentTimeMillis()
+                imported.forEachIndexed { index, book ->
+                    bookFlagsStore.markOpened(book.id, now + index)
+                }
                 null
             } catch (exception: Exception) {
                 exception.message ?: "Не удалось импортировать аудиокнигу"
@@ -304,6 +482,7 @@ class LibraryViewModel(
                     error = error,
                 )
             }
+            refresh()
         }
     }
 
@@ -314,7 +493,8 @@ class LibraryViewModel(
                 it.copy(imports = listOf(ImportTask(0, BookKind.AUDIO)), error = null)
             }
             val error = try {
-                audioRepository.importFromYandex(publicKey)
+                val imported = audioRepository.importFromYandex(publicKey)
+                bookFlagsStore.markOpened(imported.id)
                 null
             } catch (exception: Exception) {
                 exception.message ?: "Не удалось добавить аудиокнигу по ссылке"
@@ -330,6 +510,7 @@ class LibraryViewModel(
                     error = error,
                 )
             }
+            refresh()
         }
     }
 
@@ -345,6 +526,7 @@ class LibraryViewModel(
                     selected = it.selected - book.id,
                 )
             }
+            refresh()
         }
     }
 
@@ -362,23 +544,28 @@ class LibraryViewModel(
                     selected = emptySet(),
                 )
             }
+            refresh()
         }
     }
 
     private suspend fun deleteInternal(bookId: String) {
-        // Если книга пришла из облака, запоминаем её путь: при следующем
-        // синке не скачивать и не разбирать её заново.
-        repository.bookMeta(bookId)?.let { book ->
-            val key = book.cloudKey
-            val path = book.cloudPath
-            if (key != null && path != null) {
-                cloudLibrary.ignore(key, path, book.title, book.kind)
+        val book = repository.bookMeta(bookId) ?: return
+        if (book.cloudKey != null) {
+            // Книга из облачной библиотеки остаётся в каталоге: удаляем только
+            // копии с устройства, чтобы освободить место. Вернуть — кнопкой ↓.
+            if (book.kind == BookKind.TEXT) {
+                playback.clearIfBook(bookId)
+                repository.removeDownloadedText(bookId)
+            } else {
+                audioDownloads.removeAll(bookId)
             }
+            return
         }
         repository.delete(bookId)
         progressStore.clear(bookId)
         audioProgress.clear(bookId)
         audioDownloads.forget(bookId)
+        textDownloads.forget(bookId)
         playback.clearIfBook(bookId)
         bookFlagsStore.clear(bookId)
         annotationStore.clear(bookId)
@@ -399,6 +586,21 @@ class LibraryViewModel(
         val value = !_state.value.flagsOf(book).favorite
         bookFlagsStore.setFavorite(book.id, value)
         updateFlags(book.id)
+    }
+
+    /** Добавить книгу в личную полку или убрать из неё. */
+    fun toggleInMyBooks(book: Book) {
+        val value = !_state.value.isMine(book)
+        bookFlagsStore.setInMyBooks(book.id, value)
+        updateFlags(book.id)
+        refresh()
+    }
+
+    fun addToMyBooks(book: Book) {
+        if (_state.value.isMine(book)) return
+        bookFlagsStore.setInMyBooks(book.id, true)
+        updateFlags(book.id)
+        refresh()
     }
 
     fun setStatus(book: Book, status: BookStatus) {
@@ -468,9 +670,13 @@ class LibraryViewModel(
             if (book.kind == BookKind.AUDIO) {
                 val saved = audioProgress.get(book.id)
                 val chapter = saved?.chapterIndex ?: 0
+                val hasProgress = (saved?.positionMs ?: 0L) > 0L
                 val percent = saved?.percent?.takeIf { it > 0 }
                     ?: fallbackPercent(chapter, book.chapterCount)
-                book.id to ReadingPosition(chapter, 0, percent)
+                // Прослушали меньше 1 % — показываем «1 %», чтобы карточка
+                // не выглядела пустой и книга попала в «Недавно открытые».
+                val shown = if (percent <= 0 && hasProgress) 1 else percent
+                book.id to ReadingPosition(chapter, 0, shown, hasProgress)
             } else {
                 val (chapter, segment) = progressStore.load(book.id)
                 val percent = progressStore.percent(book.id)
@@ -489,6 +695,9 @@ class LibraryViewModel(
     }
 
     companion object {
+        /** Сколько книг показывать в «Недавно открытые». */
+        const val RECENT_LIMIT = 10
+
         fun factory(
             repository: BookRepository,
             progressStore: ProgressStore,
@@ -498,8 +707,8 @@ class LibraryViewModel(
             bookFlags: BookFlagsStore,
             annotations: AnnotationStore,
             pdfNotes: ru.vtext.app.ui.pdf.PdfNotesStore,
-            cloudLibrary: CloudLibraryRepository,
             audioDownloads: AudioDownloadManager,
+            textDownloads: TextDownloadManager,
             readingStats: ReadingStatsStore,
         ) = viewModelFactory {
             initializer {
@@ -512,8 +721,8 @@ class LibraryViewModel(
                     bookFlags,
                     annotations,
                     pdfNotes,
-                    cloudLibrary,
                     audioDownloads,
+                    textDownloads,
                     readingStats,
                 )
             }

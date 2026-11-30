@@ -75,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ru.vtext.app.BuildConfig
 import ru.vtext.app.R
+import ru.vtext.app.ui.components.CircleArrowButton
 import ru.vtext.app.VtextApp
 import ru.vtext.app.data.PlaybackSettingsStore
 import ru.vtext.app.data.ThemeMode
@@ -88,7 +89,7 @@ import ru.vtext.app.tts.VoiceInfo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onDeletedBooks: (String) -> Unit) {
+fun SettingsScreen(onBack: () -> Unit = {}, showBack: Boolean = true) {
     val context = LocalContext.current
     val container = (context.applicationContext as VtextApp).container
     val viewModel: SettingsViewModel = viewModel(
@@ -111,11 +112,6 @@ fun SettingsScreen(onBack: () -> Unit, onDeletedBooks: (String) -> Unit) {
     val cloudConnectedTick by viewModel.cloudConnectedTick.collectAsStateWithLifecycle()
     val cloudConnecting by viewModel.cloudConnecting.collectAsStateWithLifecycle()
     val cloudLinkError by viewModel.cloudLinkError.collectAsStateWithLifecycle()
-    val cloudTombstones by viewModel.cloudTombstones.collectAsStateWithLifecycle()
-    val deletedAvailable by viewModel.deletedAvailable.collectAsStateWithLifecycle()
-    val deletedLoading by viewModel.deletedLoading.collectAsStateWithLifecycle()
-    val deletedRestoring by viewModel.deletedRestoring.collectAsStateWithLifecycle()
-    val deletedError by viewModel.deletedError.collectAsStateWithLifecycle()
     // Успешное подключение закрывает шторку добавления.
     LaunchedEffect(cloudConnectedTick) {
         if (cloudConnectedTick > 0) showAddCloud = false
@@ -139,9 +135,10 @@ fun SettingsScreen(onBack: () -> Unit, onDeletedBooks: (String) -> Unit) {
             CenterAlignedTopAppBar(
                 title = { Text(stringResource(R.string.settings_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                    if (showBack) {
+                        CircleArrowButton(
+                            onClick = onBack,
+                            iconRes = R.drawable.ic_back_circle,
                             contentDescription = stringResource(R.string.back),
                         )
                     }
@@ -165,11 +162,8 @@ fun SettingsScreen(onBack: () -> Unit, onDeletedBooks: (String) -> Unit) {
                     context = context,
                     connections = cloudConnections,
                     syncStates = cloudSyncStates,
-                    tombstoneCounts = cloudTombstones.groupingBy { it.publicKey }
-                        .eachCount(),
                     onAdd = { showAddCloud = true },
                     onDisconnect = { pendingDisconnect = it },
-                    onDeleted = { connection -> onDeletedBooks(connection.publicKey) },
                 )
                 sectionHeader(engineTitle)
                 items(TtsEngineType.entries, key = { it.id }) { type ->
@@ -408,10 +402,8 @@ private fun LazyListScope.cloudLibrariesSection(
     context: Context,
     connections: List<ru.vtext.app.data.CloudConnection>,
     syncStates: Map<String, ru.vtext.app.data.CloudSyncState>,
-    tombstoneCounts: Map<String, Int>,
     onAdd: () -> Unit,
     onDisconnect: (ru.vtext.app.data.CloudConnection) -> Unit,
-    onDeleted: (ru.vtext.app.data.CloudConnection) -> Unit,
 ) {
     sectionHeader(context.getString(R.string.cloud_title))
     item {
@@ -479,12 +471,6 @@ private fun LazyListScope.cloudLibrariesSection(
                 }
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val deletedCount = tombstoneCounts[connection.publicKey] ?: 0
-                    if (deletedCount > 0) {
-                        TextButton(onClick = { onDeleted(connection) }) {
-                            Text(stringResource(R.string.deleted_books_count, deletedCount))
-                        }
-                    }
                     TextButton(
                         onClick = { onDisconnect(connection) },
                         enabled = !sync.syncing,

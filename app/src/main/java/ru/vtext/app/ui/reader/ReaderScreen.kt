@@ -145,6 +145,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import ru.vtext.app.R
+import ru.vtext.app.ui.components.CircleArrowButton
 import ru.vtext.app.VtextApp
 import ru.vtext.app.data.Bookmark
 import ru.vtext.app.data.ReaderSettingsStore
@@ -1154,12 +1155,11 @@ fun ReaderScreen(
                             )
                         },
                         navigationIcon = {
-                            IconButton(onClick = onBack) {
-                                Icon(
-                                    Icons.Default.KeyboardArrowDown,
-                                    contentDescription = stringResource(R.string.collapse),
-                                )
-                            }
+                            CircleArrowButton(
+                                onClick = onBack,
+                                iconRes = R.drawable.ic_collapse_circle,
+                                contentDescription = stringResource(R.string.collapse),
+                            )
                         },
                         actions = {
                             if (state.items.isNotEmpty()) {

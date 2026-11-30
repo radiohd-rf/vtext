@@ -35,25 +35,6 @@ data class CloudSyncState(
     val lastSyncAt: Long = 0L,
 )
 
-/** Удалённая книга из облака: храним только метаданные, чтобы можно было вернуть. */
-data class CloudTombstone(
-    val publicKey: String,
-    val path: String,
-    val title: String,
-    val kind: BookKind,
-    val deletedAt: Long,
-)
-
-/** Книга, которая сейчас скачивается из облака: для строки-заглушки в библиотеке. */
-data class CloudImport(
-    val id: String,
-    val publicKey: String,
-    val path: String,
-    val title: String,
-    val kind: BookKind,
-    val progress: Int? = null,
-)
-
 private sealed interface CloudBook {
     val path: String
     val title: String
@@ -102,143 +83,15 @@ class CloudLibraryRepository(
     private val _syncStates = MutableStateFlow<Map<String, CloudSyncState>>(emptyMap())
     val syncStates: StateFlow<Map<String, CloudSyncState>> = _syncStates.asStateFlow()
 
-    /** Удалённые книги: метаданные для списка «Удалённые книги», без копий. */
-    private val _tombstones = MutableStateFlow(readTombstones())
-    val tombstones: StateFlow<List<CloudTombstone>> = _tombstones.asStateFlow()
-
-    private fun isIgnored(publicKey: String, path: String): Boolean =
-        _tombstones.value.any { it.publicKey == publicKey && it.path == path }
-
-    fun ignore(publicKey: String, path: String, title: String, kind: BookKind) {
-        val updated = _tombstones.value
-            .filterNot { it.publicKey == publicKey && it.path == path } +
-            CloudTombstone(publicKey, path, title, kind, System.currentTimeMillis())
-        _tombstones.value = updated
-        saveTombstones(updated)
-    }
-
-    fun removeTombstone(publicKey: String, path: String) {
-        val updated = _tombstones.value.filterNot {
-            it.publicKey == publicKey && it.path == path
-        }
-        _tombstones.value = updated
-        saveTombstones(updated)
-    }
-
-    private fun readTombstones(): List<CloudTombstone> {
-        val raw = prefs.getString(KEY_TOMBSTONES, null)
-        if (raw != null) {
-            return runCatching {
-                val array = JSONArray(raw)
-                (0 until array.length()).mapNotNull { index ->
-                    val item = array.optJSONObject(index) ?: return@mapNotNull null
-                    val publicKey = item.optString("publicKey")
-                    val path = item.optString("path")
-                    if (publicKey.isBlank() || path.isBlank()) return@mapNotNull null
-                    CloudTombstone(
-                        publicKey = publicKey,
-                        path = path,
-                        title = item.optString("title").ifBlank {
-                            path.substringAfterLast('/')
-                        },
-                        kind = runCatching {
-                            BookKind.valueOf(item.optString("kind"))
-                        }.getOrDefault(BookKind.TEXT),
-                        deletedAt = item.optLong("deletedAt", 0L),
-                    )
-                }
-            }.getOrDefault(emptyList())
-        }
-        // Миграция старого списка «игнорируемых» строк.
-        val legacy = prefs.getString(KEY_IGNORED, null) ?: return emptyList()
-        return runCatching {
-            val array = JSONArray(legacy)
-            (0 until array.length()).mapNotNull { index ->
-                val value = array.optString(index, "")
-                val split = value.indexOf('\n')
-                if (split <= 0) return@mapNotNull null
-                val publicKey = value.substring(0, split)
-                val path = value.substring(split + 1)
-                CloudTombstone(
-                    publicKey,
-                    path,
-                    path.substringAfterLast('/'),
-                    BookKind.TEXT,
-                    0L,
-                )
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun saveTombstones(list: List<CloudTombstone>) {
-        val array = JSONArray()
-        list.forEach { item ->
-            array.put(
-                JSONObject()
-                    .put("publicKey", item.publicKey)
-                    .put("path", item.path)
-                    .put("title", item.title)
-                    .put("kind", item.kind.name)
-                    .put("deletedAt", item.deletedAt),
-            )
-        }
-        prefs.edit()
-            .putString(KEY_TOMBSTONES, array.toString())
-            .remove(KEY_IGNORED)
-            .apply()
-    }
-
-    /** Какие из удалённых книг всё ещё существуют в облаке. */
-    suspend fun availablePaths(publicKeys: Set<String>): Map<String, Set<String>> =
-        withContext(Dispatchers.IO) {
-            publicKeys.associateWith { publicKey ->
-                runCatching {
-                    scan(publicKey, yandex.listFolder(publicKey)).map { it.path }.toSet()
-                }.getOrDefault(emptySet())
-            }
-        }
-
-    /** Убрать книгу из удалённых и попробовать снова добавить её из облака. */
-    suspend fun restore(tombstone: CloudTombstone): Result<Unit> = withContext(Dispatchers.IO) {
-        removeTombstone(tombstone.publicKey, tombstone.path)
-        val result = runCatching { sync(tombstone.publicKey) }
-        if (result.isFailure) {
-            ignore(tombstone.publicKey, tombstone.path, tombstone.title, tombstone.kind)
-            Result.failure(result.exceptionOrNull() ?: IllegalStateException("Не удалось вернуть книгу"))
-        } else {
-            Result.success(Unit)
-        }
-    }
-
-    private val _imports = MutableStateFlow<List<CloudImport>>(emptyList())
-    val imports: StateFlow<List<CloudImport>> = _imports.asStateFlow()
-
-    private fun reportImport(
-        id: String,
-        publicKey: String,
-        bookPath: String,
-        title: String,
-        kind: BookKind,
-        progress: Int?,
-    ) {
-        _imports.update { list ->
-            if (list.none { it.id == id }) {
-                list + CloudImport(id, publicKey, bookPath, title, kind, progress)
-            } else {
-                list.map { if (it.id == id) it.copy(progress = progress) else it }
-            }
-        }
-    }
-
-    private fun clearImport(id: String) {
-        _imports.update { list -> list.filterNot { it.id == id } }
-    }
-
     /** Растёт после каждой добавленной/обновлённой книги — библиотека обновляет список. */
     private val _changes = MutableStateFlow(0)
     val changes: StateFlow<Int> = _changes.asStateFlow()
 
     init {
+        // Книги больше не «удаляются» из облачной библиотеки: удаление очищает
+        // только копии на устройстве. Старые пометки удалённых забываем, чтобы
+        // спрятанные ранее книги вернулись в каталог.
+        prefs.edit().remove(KEY_TOMBSTONES).remove(KEY_IGNORED).apply()
         migrateLegacyConnection()
         val current = readConnections().toMutableList()
         if (!prefs.getBoolean(KEY_SEEDED, false)) {
@@ -313,8 +166,6 @@ class CloudLibraryRepository(
             val connection = _connections.value.firstOrNull { it.publicKey == publicKey }
                 ?: return@withLock CloudSyncState()
             val previous = _syncStates.value[publicKey]
-            // Хвосты прошлого синка: книги уже в библиотеке, строки не нужны.
-            _imports.update { list -> list.filterNot { it.publicKey == publicKey } }
             updateState(publicKey, CloudSyncState(syncing = true, lastSyncAt = previous?.lastSyncAt ?: 0L))
             try {
                 val root = yandex.listFolder(connection.publicKey)
@@ -324,27 +175,12 @@ class CloudLibraryRepository(
                 val remote = scan(connection.publicKey, root)
                 val local = books.listBooks().filter { it.cloudKey == connection.publicKey }
                 val localByPath = local.associateBy { it.cloudPath.orEmpty() }
-                // Все новые текстовые книги показываем заглушками сразу,
-                // даже если скачиваются они по очереди.
-                val newTextBooks = remote.filterIsInstance<CloudTextBook>()
-                    .filter { localByPath[it.path] == null && !isIgnored(publicKey, it.path) }
-                newTextBooks.forEach { item ->
-                    reportImport(
-                        "${connection.publicKey}:${item.path}",
-                        connection.publicKey,
-                        item.path,
-                        item.title,
-                        BookKind.TEXT,
-                        null,
-                    )
-                }
                 var added = 0
                 var updated = 0
                 var failed = 0
                 var lastError: String? = null
 
                 for (item in remote) {
-                    if (isIgnored(publicKey, item.path)) continue
                     updateState(
                         publicKey,
                         _syncStates.value[publicKey]?.copy(current = item.title) ?: CloudSyncState(
@@ -377,9 +213,6 @@ class CloudLibraryRepository(
                         // Одна проблемная книга не должна срывать всю синхронизацию,
                         // но пользователь должен видеть, что не всё добавилось.
                         failed += 1
-                        if (item is CloudTextBook) {
-                            clearImport("${connection.publicKey}:${item.path}")
-                        }
                         lastError = "${item.title}: ${error.message ?: error.javaClass.simpleName}"
                         android.util.Log.e("CloudLibrary", "skip ${item.path}", error)
                     }
@@ -546,57 +379,16 @@ class CloudLibraryRepository(
     private suspend fun createText(connection: CloudConnection, item: CloudTextBook): Book {
         val format = books.formatOf(item.name)
             ?: throw IllegalArgumentException("Формат ${item.name} не поддерживается")
-        val temp = File(context.cacheDir, "cloud-${UUID.randomUUID()}.${format.name.lowercase()}")
-        val importId = "${connection.publicKey}:${item.path}"
-        reportImport(
-            importId,
-            connection.publicKey,
-            item.path,
-            item.title,
-            BookKind.TEXT,
-            0,
+        // Файл не качаем: в библиотеке появляется карточка, а содержимое
+        // пользователь забирает кнопкой «Скачать».
+        return books.createCloudPlaceholder(
+            displayName = item.name,
+            format = format,
+            cloudKey = connection.publicKey,
+            cloudPath = item.path,
+            cloudSize = item.sizeBytes,
+            cloudModified = item.modified,
         )
-        try {
-            yandex.downloadTo(connection.publicKey, item.path, temp) { downloaded ->
-                val percent = if (item.sizeBytes > 0) {
-                    (downloaded * 100 / item.sizeBytes).toInt().coerceIn(0, 100)
-                } else {
-                    null
-                }
-                reportImport(
-                    importId,
-                    connection.publicKey,
-                    item.path,
-                    item.title,
-                    BookKind.TEXT,
-                    percent,
-                )
-            }
-            return temp.inputStream().use { input ->
-                // Метаданные облака пишем сразу при импорте: иначе фоновый
-                // прогрев успевает открыть книгу без cloudKey и удалить source.
-                val book = books.importStreamDeferred(
-                    displayName = item.name,
-                    format = format,
-                    input = input,
-                    cloudKey = connection.publicKey,
-                    cloudPath = item.path,
-                    cloudSize = item.sizeBytes,
-                    cloudModified = item.modified,
-                )
-                reportImport(
-                    importId,
-                    connection.publicKey,
-                    item.path,
-                    item.title,
-                    BookKind.TEXT,
-                    100,
-                )
-                book
-            }
-        } finally {
-            temp.delete()
-        }
     }
 
     /** @return true, если книга действительно обновилась. */
@@ -641,31 +433,56 @@ class CloudLibraryRepository(
         return false
     }
 
-    /** @return true, если файл изменился и книга перечитана. */
+    /** @return true, если описание книги в библиотеке изменилось. */
     private suspend fun updateText(
         connection: CloudConnection,
         existing: Book,
         item: CloudTextBook,
     ): Boolean {
-        val dir = books.bookDir(existing.id)
-        val hasSource = dir.listFiles()?.any { it.name.startsWith("source.") } == true
-        val hasCover = File(dir, "cover").isFile
-        val unchanged = hasSource && hasCover &&
+        val modifiedKnown = !item.modified.isNullOrBlank()
+        val sameFile = modifiedKnown &&
             existing.cloudSize == item.sizeBytes &&
-            !item.modified.isNullOrBlank() &&
             existing.cloudModified == item.modified
-        if (unchanged) {
+        if (sameFile) {
             if (existing.cloudMissing) {
                 books.saveMeta(existing.copy(cloudMissing = false))
             }
             return false
         }
         val format = books.formatOf(item.name) ?: return false
+        val local = books.hasReadableContent(existing)
+        // Старая запись без даты изменения: не качаем файл заново, просто
+        // запоминаем состояние, чтобы следующий синк уже сравнивал даты.
+        if (local && (!modifiedKnown || existing.cloudModified.isNullOrBlank())) {
+            books.saveMeta(
+                existing.copy(
+                    cloudSize = item.sizeBytes,
+                    cloudModified = item.modified,
+                    cloudMissing = false,
+                ),
+            )
+            return false
+        }
+        // Книга ещё не скачана — обновляем только карточку в библиотеке.
+        if (!local) {
+            books.saveMeta(
+                existing.copy(
+                    title = item.title,
+                    format = format,
+                    cloudSize = item.sizeBytes,
+                    cloudModified = item.modified,
+                    cloudMissing = false,
+                ),
+            )
+            return true
+        }
+        // Скачанную книгу обновляем сразу: иначе на устройстве остался бы
+        // старый текст, а кнопка «Скачать» вернулась бы обратно.
         val temp = File(context.cacheDir, "cloud-${UUID.randomUUID()}.${format.name.lowercase()}")
         try {
             yandex.downloadTo(connection.publicKey, item.path, temp)
             val updated = temp.inputStream().use { input ->
-                books.replaceSourceDeferred(existing, item.name, format, input)
+                books.saveCloudContent(existing, item.name, input)
             }
             books.saveMeta(
                 updated.copy(

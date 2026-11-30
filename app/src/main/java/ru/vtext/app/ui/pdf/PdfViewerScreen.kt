@@ -118,6 +118,7 @@ import ru.vtext.app.ui.reader.AnnotationsScreen
 import ru.vtext.app.ui.reader.DialogWindowEffects
 import ru.vtext.app.ui.reader.ReaderBookmarksSheet
 import ru.vtext.app.R
+import ru.vtext.app.ui.components.CircleArrowButton
 import ru.vtext.app.VtextApp
 import ru.vtext.app.ui.reader.ReaderThemeStyle
 import ru.vtext.app.ui.reader.toStyle
@@ -630,12 +631,11 @@ fun PdfViewerScreen(
                         }
                     },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back),
-                        )
-                    }
+                    CircleArrowButton(
+                        onClick = onBack,
+                        iconRes = R.drawable.ic_back_circle,
+                        contentDescription = stringResource(R.string.back),
+                    )
                 },
                 actions = {
                     IconButton(

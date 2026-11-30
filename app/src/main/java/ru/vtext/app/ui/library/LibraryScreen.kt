@@ -35,7 +35,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -54,11 +53,11 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -86,6 +85,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +93,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -112,6 +113,7 @@ import ru.vtext.app.data.BookFlags
 import ru.vtext.app.data.BookStatus
 import ru.vtext.app.data.BookDownloads
 import ru.vtext.app.data.DownloadStatus
+import ru.vtext.app.data.TextDownload
 import ru.vtext.app.data.YandexDiskLinks
 import ru.vtext.app.domain.model.AudioTrack
 import ru.vtext.app.domain.model.Book
@@ -152,63 +154,16 @@ private val audioMimeTypes = arrayOf(
 fun LibraryScreen(
     onOpenBook: (String) -> Unit,
     onOpenAudio: (String) -> Unit,
-    onSettings: () -> Unit,
-    onContinueReading: (bookId: String, chapter: Int, segment: Int) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as VtextApp).container
-    val viewModel: LibraryViewModel = viewModel(
-        factory = LibraryViewModel.factory(
-            repository = container.repository,
-            progressStore = container.progressStore,
-            playback = container.playback,
-            audioRepository = container.audioRepository,
-            audioProgress = container.audioProgress,
-            bookFlags = container.bookFlags,
-            annotations = container.annotations,
-            pdfNotes = container.pdfNotes,
-            cloudLibrary = container.cloudLibrary,
-            audioDownloads = container.audioDownloads,
-            readingStats = container.readingStats,
-        ),
-    )
+    val viewModel = rememberLibraryViewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    // Мини-плеер: аудиокнига или озвучка текста — что запускали последним.
-    // ExoPlayer и TTS поднимаем только если их уже создали в этой сессии.
-    val audioMiniFlow = remember(container) {
-        container.audioPlaybackOrNull?.state?.map { it.toMiniPlayer() }?.distinctUntilChanged()
-    }
-    val textMiniFlow = remember(container) {
-        container.playbackOrNull?.state?.map { it.toMiniPlayer() }?.distinctUntilChanged()
-    }
-    val audioMini by (audioMiniFlow ?: emptyFlow())
-        .collectAsStateWithLifecycle(initialValue = null)
-    val textMini by (textMiniFlow ?: emptyFlow())
-        .collectAsStateWithLifecycle(initialValue = null)
-    val backSkipMs by container.audioPlayerSettings.backSkipMs.collectAsStateWithLifecycle()
-    val mini = when {
-        audioMini == null -> textMini
-        textMini == null -> audioMini
-        else -> {
-            val audioAt = container.audioPlayback?.lastActiveAt ?: 0L
-            val textAt = container.playback?.lastActiveAt ?: 0L
-            if (audioAt >= textAt) audioMini else textMini
-        }
-    }
-    val miniCover = mini?.let { current ->
-        current.coverPath ?: state.books.firstOrNull { it.id == current.bookId }?.coverPath
-    }
-    // Смахнули полосу — не показываем её снова, пока не сменят книгу
-    // или не возобновят воспроизведение.
-    var miniDismissed by remember { mutableStateOf(false) }
-    LaunchedEffect(mini?.bookId) { miniDismissed = false }
-    LaunchedEffect(mini?.isPlaying) {
-        if (mini?.isPlaying == true) miniDismissed = false
-    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refresh()
     }
+    LaunchedEffect(Unit) { viewModel.refresh() }
     // Синхронизация облачной библиотеки идёт в фоне при запуске: обновляем
     // список, когда она закончилась (новые книги, пометки «нет в облаке»).
     val cloudStates by container.cloudLibrary.syncStates.collectAsStateWithLifecycle()
@@ -217,18 +172,20 @@ fun LibraryScreen(
     }
     // Книги добавляются по одной: показываем их сразу, не дожидаясь конца синка.
     val cloudChanges by container.cloudLibrary.changes.collectAsStateWithLifecycle()
-    val cloudImports by container.cloudLibrary.imports.collectAsStateWithLifecycle()
     LaunchedEffect(cloudChanges) {
         if (cloudChanges > 0) viewModel.refresh()
+    }
+    // Тап по облачной книге скачивает её, и когда файл готов — открываем читалку.
+    val openBook by rememberUpdatedState(onOpenBook)
+    LaunchedEffect(Unit) {
+        viewModel.openAfterDownload.collect { id ->
+            viewModel.markOpened(id)
+            openBook(id)
+        }
     }
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     var pendingDelete by remember { mutableStateOf<Book?>(null) }
-    var pendingImport by remember { mutableStateOf<List<Uri>?>(null) }
-    var pendingAudio by remember { mutableStateOf<List<Uri>?>(null) }
-    var showYandexDialog by remember { mutableStateOf(false) }
-    var showAddSheet by remember { mutableStateOf(false) }
-    var selectedPreset by remember { mutableStateOf(TextPreset.AUTO) }
     // Книга, для которой открыта шторка действий (долгое нажатие).
     var actionBook by remember { mutableStateOf<Book?>(null) }
     var editingBook by remember { mutableStateOf<Book?>(null) }
@@ -236,36 +193,10 @@ fun LibraryScreen(
     var pullRefreshing by remember { mutableStateOf(false) }
     val pullScope = rememberCoroutineScope()
 
-    val audioPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
-        if (uris.isNotEmpty()) pendingAudio = uris
-    }
-
-    val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            pendingImport = uris
-            selectedPreset = TextPreset.AUTO
-        }
-    }
-    val launchPicker: () -> Unit = { picker.launch(bookMimeTypes) }
-
     LaunchedEffect(state.error) {
         val error = state.error ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(error)
         viewModel.dismissError()
-    }
-
-    // Начался импорт — поднимаем список к строке-заглушке, даже если пользователь
-    // пролистал библиотеку в середину.
-    LaunchedEffect(state.imports.isNotEmpty(), cloudImports.isNotEmpty()) {
-        if ((state.imports.isNotEmpty() || cloudImports.isNotEmpty()) &&
-            listState.firstVisibleItemIndex > 0
-        ) {
-            listState.animateScrollToItem(0)
-        }
     }
 
     Scaffold(
@@ -281,7 +212,7 @@ fun LibraryScreen(
                     onDelete = { confirmDeleteSelected = true },
                 )
             } else {
-                TopAppBar(
+                CenterAlignedTopAppBar(
                     title = {
                         Text(
                             text = stringResource(R.string.library_title),
@@ -289,26 +220,10 @@ fun LibraryScreen(
                         )
                     },
                     actions = {
-                        // На пустой библиотеке кнопка есть в центре — в шапке не дублируем.
-                        if (state.books.isNotEmpty()) {
-                            Button(
-                                onClick = { showAddSheet = true },
-                                modifier = Modifier.height(40.dp),
-                                shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.add_book),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        }
-                        IconButton(onClick = onSettings) {
-                            Icon(
-                                Icons.Default.Settings,
-                                contentDescription = stringResource(R.string.settings),
-                            )
-                        }
+                        SortButton(sort = state.sort, onSortChange = viewModel::setSort)
+                        // Тот же отступ, что у «+» в «Моих книгах»: кнопки не
+                        // смещаются при переключении вкладок.
+                        Spacer(Modifier.width(12.dp))
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
@@ -317,48 +232,9 @@ fun LibraryScreen(
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            val current = mini
-            if (current != null && !state.selecting && !miniDismissed) {
-                MiniPlayer(
-                    state = current.copy(coverPath = miniCover),
-                    backSkipMs = backSkipMs,
-                    onOpen = {
-                        when (current.kind) {
-                            MiniKind.AUDIO -> onOpenAudio(current.bookId)
-                            MiniKind.TEXT -> onContinueReading(
-                                current.bookId,
-                                current.chapterIndex,
-                                current.segmentIndex,
-                            )
-                        }
-                    },
-                    onTogglePlay = { container.audioPlayback.togglePlay() },
-                    onRewind = { container.audioPlayback.seekBy(-backSkipMs.toLong()) },
-                    onDismiss = {
-                        miniDismissed = true
-                        // Смахивание — «закрыть»: останавливаем и убираем уведомление.
-                        when (current.kind) {
-                            MiniKind.AUDIO -> container.audioPlayback.close()
-                            MiniKind.TEXT -> container.playback.stop()
-                        }
-                    },
-                )
-            }
-        },
     ) { padding ->
+        val catalog = state.catalogBooks.sortedWith(state.sort.comparator(state.flags))
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (state.books.isNotEmpty()) {
-                LibraryToolbar(
-                    query = state.query,
-                    sort = state.sort,
-                    filter = state.filter,
-                    onQueryChange = viewModel::setQuery,
-                    onSortChange = viewModel::setSort,
-                    onFilterChange = viewModel::setFilter,
-                    bookCount = state.visibleBooks.size,
-                )
-            }
             PullToRefreshBox(
                 isRefreshing = pullRefreshing,
                 onRefresh = {
@@ -376,9 +252,9 @@ fun LibraryScreen(
             Box(Modifier.fillMaxSize()) {
                 val cloudSyncing = cloudStates.values.any { it.syncing }
                 when {
-                    state.loading && state.books.isEmpty() && state.imports.isEmpty() ->
+                    state.loading && state.books.isEmpty() ->
                         CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    state.books.isEmpty() && cloudSyncing && state.imports.isEmpty() ->
+                    catalog.isEmpty() && cloudSyncing ->
                         Column(
                             modifier = Modifier.align(Alignment.Center),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -391,48 +267,58 @@ fun LibraryScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    state.books.isEmpty() && state.imports.isEmpty() -> EmptyLibrary(
+                    catalog.isEmpty() -> Text(
+                        text = stringResource(R.string.library_empty_catalog),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.align(Alignment.Center).padding(32.dp),
-                        onAdd = { showAddSheet = true },
-                    )
-                    state.visibleBooks.isEmpty() && state.imports.isEmpty() -> NoResults(
-                        query = state.query,
-                        filter = state.filter,
-                        onReset = {
-                            viewModel.setQuery("")
-                            viewModel.setFilter(LibraryFilter.ALL)
-                        },
                     )
                     else -> BookList(
-                        books = state.visibleBooks,
+                        books = catalog,
                         positions = state.positions,
                         flags = state.flags,
                         selected = state.selected.takeIf { state.selecting },
-                        stats = state.stats,
                         preparing = state.preparing,
-                        imports = state.imports,
-                        cloudImports = cloudImports
-                            .filter { task ->
-                                state.books.none { book ->
-                                    book.cloudKey == task.publicKey &&
-                                        book.cloudPath == task.path
-                                }
-                            }
-                            .mapIndexed { index, task ->
-                                ImportTask(1_000_000 + index, task.kind, task.progress)
-                            },
+                        textDownloads = state.textDownloads,
+                        audioDownloads = state.audioDownloads,
+                        downloaded = state.downloaded,
                         listState = listState,
                         onOpen = { id ->
-                            val target = state.visibleBooks.firstOrNull { it.id == id }
-                            viewModel.markOpened(id)
-                            if (target?.kind == BookKind.AUDIO) onOpenAudio(id) else onOpenBook(id)
+                            val target = catalog.firstOrNull { it.id == id }
+                            if (target != null && !state.isLocal(target)) {
+                                // Книга только в облаке: сначала скачиваем, потом открываем.
+                                viewModel.downloadText(target, openWhenDone = true)
+                            } else {
+                                viewModel.markOpened(id)
+                                if (target?.kind == BookKind.AUDIO) {
+                                    onOpenAudio(id)
+                                } else {
+                                    onOpenBook(id)
+                                }
+                            }
+                        },
+                        onDownload = { book ->
+                            if (book.kind == BookKind.AUDIO) {
+                                viewModel.downloadAudio(book.id)
+                            } else {
+                                viewModel.downloadText(book)
+                            }
+                        },
+                        onCancelDownload = { book ->
+                            if (book.kind == BookKind.AUDIO) {
+                                viewModel.cancelAudioDownload(book.id)
+                            } else {
+                                viewModel.cancelTextDownload(book.id)
+                            }
                         },
                         onLongPress = { actionBook = it },
                         onToggleSelection = viewModel::toggleSelection,
+                        onAddToMyBooks = { viewModel.addToMyBooks(it) },
                     )
                 }
 
-                if (cloudSyncing && state.books.isNotEmpty()) {
+                if (cloudSyncing && catalog.isNotEmpty()) {
                     CloudSyncBanner(
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
@@ -440,113 +326,6 @@ fun LibraryScreen(
             }
             }
         }
-    }
-
-    if (showAddSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showAddSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
-                Text(
-                    text = stringResource(R.string.add_book),
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(12.dp))
-                AddOption(
-                    title = stringResource(R.string.add_text_book),
-                    subtitle = stringResource(R.string.add_text_book_hint),
-                    onClick = {
-                        showAddSheet = false
-                        launchPicker()
-                    },
-                )
-                AddOption(
-                    title = stringResource(R.string.add_audio_book),
-                    subtitle = stringResource(R.string.add_audio_book_hint),
-                    onClick = {
-                        showAddSheet = false
-                        audioPicker.launch(audioMimeTypes)
-                    },
-                )
-                AddOption(
-                    title = stringResource(R.string.add_audio_link),
-                    subtitle = stringResource(R.string.add_audio_link_hint),
-                    onClick = {
-                        showAddSheet = false
-                        showYandexDialog = true
-                    },
-                )
-            }
-        }
-    }
-
-    if (showYandexDialog) {
-        var link by remember { mutableStateOf("") }
-        var linkError by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { showYandexDialog = false },
-            title = { Text(stringResource(R.string.audio_by_link)) },
-            text = {
-                Column {
-                    Text(
-                        text = stringResource(R.string.audio_link_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = link,
-                        onValueChange = { value ->
-                            // Пробелы уберёт нормализатор ссылки, а поле остаётся обычным:
-                            // работают системные «Вставить», «Копировать», «Вырезать».
-                            link = value
-                            linkError = null
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        placeholder = {
-                            Text(
-                                text = "https://disk.yandex.ru/d/…",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    linkError?.let { message ->
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val publicKey = YandexDiskLinks.normalize(link)
-                        if (publicKey == null) {
-                            linkError = context.getString(R.string.audio_link_invalid)
-                        } else {
-                            showYandexDialog = false
-                            viewModel.importYandex(publicKey)
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.audio_link_add))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showYandexDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
     }
 
     pendingDelete?.let { book ->
@@ -572,105 +351,6 @@ fun LibraryScreen(
         )
     }
 
-    pendingAudio?.let { uris ->
-        AlertDialog(
-            onDismissRequest = { pendingAudio = null },
-            title = { Text("Добавить аудиокнигу") },
-            text = {
-                Text(
-                    if (uris.size > 1) {
-                        "Выбрано файлов: ${uris.size}. Это одна книга (дорожки по порядку) " +
-                            "или несколько отдельных?"
-                    } else {
-                        "Файл будет добавлен как аудиокнига."
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.importAudio(uris, asOneBook = true)
-                        pendingAudio = null
-                    },
-                ) {
-                    Text(if (uris.size > 1) "Одна книга" else "Добавить")
-                }
-            },
-            dismissButton = {
-                if (uris.size > 1) {
-                    TextButton(
-                        onClick = {
-                            viewModel.importAudio(uris, asOneBook = false)
-                            pendingAudio = null
-                        },
-                    ) {
-                        Text("Отдельные книги")
-                    }
-                } else {
-                    TextButton(onClick = { pendingAudio = null }) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                }
-            },
-        )
-    }
-
-    pendingImport?.let { uris ->
-        AlertDialog(
-            onDismissRequest = { pendingImport = null },
-            title = { Text(stringResource(R.string.import_type_title)) },
-            text = {
-                Column {
-                    Text(
-                        text = stringResource(R.string.import_type_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextPreset.entries.forEach { preset ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedPreset = preset }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = selectedPreset == preset,
-                                onClick = { selectedPreset = preset },
-                            )
-                            Column(Modifier.padding(start = 8.dp)) {
-                                Text(
-                                    text = stringResource(presetTitle(preset)),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                                Text(
-                                    text = stringResource(presetDescription(preset)),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.import(uris, selectedPreset)
-                        pendingImport = null
-                    },
-                ) {
-                    Text(stringResource(R.string.import_action))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingImport = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
-    }
-
     actionBook?.let { book ->
         val flags = state.flagsOf(book)
         // Дорожки нужны только облачным аудиокнигам: по ним считаем размер
@@ -689,6 +369,9 @@ fun LibraryScreen(
             flags = flags,
             downloads = bookDownloads,
             tracks = actionTracks,
+            textDownload = state.textDownloads[book.id],
+            textDownloaded = state.isLocal(book),
+            inMyBooks = state.isMine(book),
             onDismiss = { actionBook = null },
             onSelect = {
                 actionBook = null
@@ -697,6 +380,10 @@ fun LibraryScreen(
             onFavorite = {
                 actionBook = null
                 viewModel.toggleFavorite(book)
+            },
+            onMyBooks = {
+                actionBook = null
+                viewModel.toggleInMyBooks(book)
             },
             onRead = {
                 actionBook = null
@@ -714,6 +401,16 @@ fun LibraryScreen(
             },
             onRemoveDownload = {
                 viewModel.removeAudioDownloads(book.id)
+            },
+            onTextDownload = {
+                viewModel.downloadText(book)
+            },
+            onTextCancelDownload = {
+                viewModel.cancelTextDownload(book.id)
+            },
+            onTextRemoveDownload = {
+                actionBook = null
+                viewModel.removeTextDownload(book)
             },
             onEdit = {
                 actionBook = null
@@ -766,7 +463,7 @@ fun LibraryScreen(
 }
 
 /** Поделиться книгой: название и автор обычным текстом. */
-private fun shareBooks(context: android.content.Context, books: List<Book>) {
+internal fun shareBooks(context: android.content.Context, books: List<Book>) {
     if (books.isEmpty()) return
     val text = books.joinToString("\n\n") { book ->
         if (book.author.isNullOrBlank()) book.title else "${book.author} — ${book.title}"
@@ -821,19 +518,27 @@ private fun SelectionTopBar(
 /** Шторка действий по долгому нажатию на книгу. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BookActionsSheet(
+internal fun BookActionsSheet(
     book: Book,
     flags: BookFlags,
     downloads: BookDownloads,
     tracks: List<AudioTrack>?,
+    textDownload: TextDownload?,
+    textDownloaded: Boolean,
+    inMyBooks: Boolean,
+    showSelect: Boolean = true,
     onDismiss: () -> Unit,
     onSelect: () -> Unit,
     onFavorite: () -> Unit,
+    onMyBooks: () -> Unit,
     onRead: () -> Unit,
     onShare: () -> Unit,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onRemoveDownload: () -> Unit,
+    onTextDownload: () -> Unit,
+    onTextCancelDownload: () -> Unit,
+    onTextRemoveDownload: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -861,11 +566,13 @@ private fun BookActionsSheet(
                 )
             }
             Spacer(Modifier.height(8.dp))
-            ActionRow(
-                icon = Icons.Default.Check,
-                title = stringResource(R.string.book_action_select),
-                onClick = onSelect,
-            )
+            if (showSelect) {
+                ActionRow(
+                    icon = Icons.Default.Check,
+                    title = stringResource(R.string.book_action_select),
+                    onClick = onSelect,
+                )
+            }
             ActionRow(
                 icon = if (flags.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 title = stringResource(
@@ -874,6 +581,16 @@ private fun BookActionsSheet(
                 ),
                 onClick = onFavorite,
             )
+            if (book.cloudKey != null) {
+                ActionRow(
+                    icon = if (inMyBooks) Icons.Default.Close else Icons.Default.Add,
+                    title = stringResource(
+                        if (inMyBooks) R.string.library_remove_from_my
+                        else R.string.library_add_to_my,
+                    ),
+                    onClick = onMyBooks,
+                )
+            }
             ActionRow(
                 icon = if (flags.status == BookStatus.READ) {
                     Icons.Default.CheckCircle
@@ -901,8 +618,8 @@ private fun BookActionsSheet(
                 } else {
                     0f
                 }
-                when {
-                    downloads.downloading -> ActionRow(
+                if (downloads.downloading) {
+                    ActionRow(
                         icon = Icons.Default.Close,
                         title = stringResource(R.string.download_cancel),
                         subtitle = stringResource(
@@ -911,32 +628,68 @@ private fun BookActionsSheet(
                         ),
                         onClick = onCancelDownload,
                     )
-                    allDone -> ActionRow(
+                } else {
+                    if (!allDone) {
+                        ActionRow(
+                            icon = Icons.Default.Download,
+                            title = stringResource(R.string.download_book),
+                            subtitle = when {
+                                downloads.failed -> stringResource(
+                                    R.string.download_failed_count,
+                                    downloads.active.values.count {
+                                        it.status == DownloadStatus.FAILED
+                                    },
+                                )
+                                tracks != null && downloadedBytes > 0L -> stringResource(
+                                    R.string.download_partial,
+                                    tracks.count { it.path in downloads.done },
+                                    tracks.size,
+                                    formatBytes((totalBytes - downloadedBytes).coerceAtLeast(0L))
+                                        .orEmpty(),
+                                )
+                                else -> tracks?.let { formatBytes(totalBytes) }
+                            },
+                            onClick = onDownload,
+                        )
+                    }
+                    if (downloadedBytes > 0L) {
+                        ActionRow(
+                            icon = Icons.Default.Delete,
+                            title = stringResource(R.string.delete_from_device),
+                            subtitle = formatBytes(downloadedBytes),
+                            onClick = onRemoveDownload,
+                        )
+                    }
+                }
+            }
+            // Текст из облака: пока файла нет на устройстве, предлагаем скачать.
+            if (book.kind == BookKind.TEXT && book.cloudKey != null && book.cloudPath != null) {
+                when {
+                    textDownload?.failed == true -> ActionRow(
+                        icon = Icons.Default.Download,
+                        title = stringResource(R.string.download_book),
+                        subtitle = textDownload.error,
+                        onClick = onTextDownload,
+                    )
+                    textDownload != null -> ActionRow(
+                        icon = Icons.Default.Close,
+                        title = stringResource(R.string.download_cancel),
+                        subtitle = stringResource(
+                            R.string.download_progress,
+                            textDownload.progress ?: 0,
+                        ),
+                        onClick = onTextCancelDownload,
+                    )
+                    textDownloaded -> ActionRow(
                         icon = Icons.Default.Delete,
-                        title = stringResource(R.string.download_remove),
-                        subtitle = formatBytes(downloadedBytes),
-                        onClick = onRemoveDownload,
+                        title = stringResource(R.string.delete_from_device),
+                        onClick = onTextRemoveDownload,
                     )
                     else -> ActionRow(
                         icon = Icons.Default.Download,
                         title = stringResource(R.string.download_book),
-                        subtitle = when {
-                            downloads.failed -> stringResource(
-                                R.string.download_failed_count,
-                                downloads.active.values.count {
-                                    it.status == DownloadStatus.FAILED
-                                },
-                            )
-                            tracks != null && downloadedBytes > 0L -> stringResource(
-                                R.string.download_partial,
-                                tracks.count { it.path in downloads.done },
-                                tracks.size,
-                                formatBytes((totalBytes - downloadedBytes).coerceAtLeast(0L))
-                                    .orEmpty(),
-                            )
-                            else -> tracks?.let { formatBytes(totalBytes) }
-                        },
-                        onClick = onDownload,
+                        subtitle = formatBytes(book.cloudSize),
+                        onClick = onTextDownload,
                     )
                 }
             }
@@ -950,16 +703,20 @@ private fun BookActionsSheet(
                 title = stringResource(R.string.book_action_edit),
                 onClick = onEdit,
             )
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
-            ActionRow(
-                icon = Icons.Default.Delete,
-                title = stringResource(R.string.delete),
-                onClick = onDelete,
-                danger = true,
-            )
+            // Облачные книги остаются в каталоге: можно удалить только копию
+            // с устройства (действие выше), но не саму книгу.
+            if (book.cloudKey == null) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                ActionRow(
+                    icon = Icons.Default.Delete,
+                    title = stringResource(R.string.delete),
+                    onClick = onDelete,
+                    danger = true,
+                )
+            }
         }
     }
 }
@@ -1009,7 +766,7 @@ private fun formatBytes(bytes: Long): String? = when {
 
 /** Правка названия и автора книги. */
 @Composable
-private fun EditBookDialog(
+internal fun EditBookDialog(
     book: Book,
     onDismiss: () -> Unit,
     onSave: (String, String?) -> Unit,
@@ -1176,13 +933,17 @@ private fun LibraryToolbar(
 }
 
 @Composable
-private fun SortButton(sort: LibrarySort, onSortChange: (LibrarySort) -> Unit) {
+internal fun SortButton(sort: LibrarySort, onSortChange: (LibrarySort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        FilledTonalIconButton(onClick = { expanded = true }) {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.size(40.dp),
+        ) {
             Icon(
-                Icons.AutoMirrored.Filled.Sort,
+                painter = painterResource(R.drawable.ic_sort_circle),
                 contentDescription = stringResource(R.string.sort_title),
+                modifier = Modifier.size(40.dp),
             )
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -1226,7 +987,7 @@ private fun filterLabel(filter: LibraryFilter): String = when (filter) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookList(
+internal fun BookList(
     books: List<Book>,
     positions: Map<String, ReadingPosition>,
     flags: Map<String, BookFlags>,
@@ -1234,11 +995,16 @@ private fun BookList(
     stats: LibraryStats? = null,
     preparing: Map<String, Int> = emptyMap(),
     imports: List<ImportTask> = emptyList(),
-    cloudImports: List<ImportTask> = emptyList(),
+    textDownloads: Map<String, TextDownload> = emptyMap(),
+    audioDownloads: Map<String, BookDownloads> = emptyMap(),
+    downloaded: Set<String> = emptySet(),
     listState: LazyListState = rememberLazyListState(),
     onOpen: (String) -> Unit,
+    onDownload: (Book) -> Unit,
+    onCancelDownload: (Book) -> Unit,
     onLongPress: (Book) -> Unit,
     onToggleSelection: (String) -> Unit,
+    onAddToMyBooks: (Book) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1252,10 +1018,8 @@ private fun BookList(
         items(imports, key = { "import-${it.key}" }) { task ->
             SkeletonBookRow(kind = task.kind, progress = task.progress)
         }
-        items(cloudImports, key = { "cloud-${it.key}" }) { task ->
-            SkeletonBookRow(kind = task.kind, progress = task.progress)
-        }
         items(books, key = { it.id }) { book ->
+            val isDownloaded = book.cloudKey == null || book.id in downloaded
             BookRow(
                 book = book,
                 position = positions[book.id],
@@ -1263,12 +1027,19 @@ private fun BookList(
                 selected = selected?.contains(book.id),
                 selecting = selected != null,
                 preparing = preparing[book.id],
+                downloaded = isDownloaded,
+                textDownload = textDownloads[book.id],
+                audioDownloads = audioDownloads[book.id],
+                inMyBooks = (flags[book.id] ?: BookFlags()).inMyBooks,
                 onClick = {
                     if (selected != null) onToggleSelection(book.id) else onOpen(book.id)
                 },
                 onLongClick = {
                     if (selected != null) onToggleSelection(book.id) else onLongPress(book)
                 },
+                onDownload = { onDownload(book) },
+                onCancelDownload = { onCancelDownload(book) },
+                onAddToMyBooks = { onAddToMyBooks(book) },
             )
         }
     }
@@ -1287,8 +1058,15 @@ private fun BookRow(
     selected: Boolean?,
     selecting: Boolean,
     preparing: Int? = null,
+    downloaded: Boolean = true,
+    textDownload: TextDownload? = null,
+    audioDownloads: BookDownloads? = null,
+    inMyBooks: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onAddToMyBooks: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -1414,6 +1192,106 @@ private fun BookRow(
                 }
             }
         }
+        // Облачный каталог: сначала книга попадает в «Мои книги», затем её можно
+        // скачать (↓). Локальным книгам этот блок не нужен.
+        if (!selecting && book.cloudKey != null) {
+            if (!inMyBooks) {
+                Spacer(Modifier.width(6.dp))
+                CloudAddButton(onClick = onAddToMyBooks)
+            } else if (!book.cloudMissing) {
+                val audio = book.kind == BookKind.AUDIO && book.audioPublicKey != null
+                val audioDone = audioDownloads?.done?.size ?: 0
+                val showAudio = audio && audioDone < book.chapterCount
+                val showText = book.kind == BookKind.TEXT && !downloaded
+                if (showAudio || showText) {
+                    Spacer(Modifier.width(6.dp))
+                    if (showAudio) {
+                        val busy = audioDownloads?.downloading == true
+                        CloudDownloadButton(
+                            downloading = busy,
+                            progress = null,
+                            failed = !busy && audioDownloads?.failed == true,
+                            onClick = if (busy) onCancelDownload else onDownload,
+                        )
+                    } else {
+                        val failed = textDownload?.failed == true
+                        val busy = textDownload != null && !failed
+                        CloudDownloadButton(
+                            downloading = busy,
+                            progress = textDownload?.progress?.let { it.coerceIn(0, 100) / 100f },
+                            failed = failed,
+                            onClick = if (busy) onCancelDownload else onDownload,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Добавить облачную книгу в личную полку. */
+@Composable
+private fun CloudAddButton(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(
+                onClickLabel = stringResource(R.string.library_add_to_my),
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Add,
+            contentDescription = stringResource(R.string.library_add_to_my),
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+/** Кнопка скачивания облачной книги: стрелка вниз или кольцо прогресса. */
+@Composable
+private fun CloudDownloadButton(
+    downloading: Boolean,
+    progress: Float?,
+    failed: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(
+                onClickLabel = stringResource(
+                    if (downloading) R.string.download_cancel else R.string.download_book,
+                ),
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            !downloading -> Icon(
+                painter = painterResource(R.drawable.ic_download),
+                contentDescription = stringResource(R.string.download_book),
+                tint = if (failed) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+                modifier = Modifier.size(26.dp),
+            )
+            progress == null -> CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                strokeWidth = 2.5.dp,
+            )
+            else -> CircularProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                modifier = Modifier.size(24.dp),
+                strokeWidth = 2.5.dp,
+            )
+        }
     }
 }
 
@@ -1424,7 +1302,7 @@ private fun BookStatus.label(): String? = when (this) {
 }
 
 @Composable
-private fun StatsCard(stats: LibraryStats) {
+internal fun StatsCard(stats: LibraryStats) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1436,7 +1314,7 @@ private fun StatsCard(stats: LibraryStats) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 7.dp),
         ) {
             StatCell(
                 caption = stringResource(R.string.stats_today),
@@ -1490,21 +1368,21 @@ private fun StatusBadge(label: String) {
     }
 }
 
-/** Плашка под автором: аудиокнига, текстовая книга или аудиокнига из сети. */
+/** Плашка под автором: аудиокнига или текстовая книга. */
 @Composable
-private fun KindBadge(kind: BookKind, online: Boolean) {
+internal fun KindBadge(kind: BookKind) {
     val audio = kind == BookKind.AUDIO
-    val base = when {
-        online -> stringResource(R.string.kind_audio_online)
-        audio -> stringResource(R.string.kind_audio)
-        else -> stringResource(R.string.kind_text)
+    val base = if (audio) {
+        stringResource(R.string.kind_audio)
+    } else {
+        stringResource(R.string.kind_text)
     }
-    val container = if (audio || online) {
+    val container = if (audio) {
         MaterialTheme.colorScheme.secondaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceContainerHighest
     }
-    val content = if (audio || online) {
+    val content = if (audio) {
         MaterialTheme.colorScheme.onSecondaryContainer
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
@@ -1525,9 +1403,7 @@ private fun KindBadge(kind: BookKind, online: Boolean) {
 
 @Composable
 private fun BookKindBadge(book: Book) {
-    val online = book.audioPublicKey != null
-    val audio = book.kind == BookKind.AUDIO
-    KindBadge(kind = book.kind, online = online)
+    KindBadge(kind = book.kind)
     if (book.cloudKey != null) {
         Surface(
             shape = RoundedCornerShape(6.dp),
@@ -1536,6 +1412,20 @@ private fun BookKindBadge(book: Book) {
         ) {
             Text(
                 text = stringResource(R.string.cloud_badge),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+        }
+    } else if (book.audioPublicKey == null) {
+        // Локальный импорт с устройства (аудиокниги по ссылке сюда не входят).
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ) {
+            Text(
+                text = stringResource(R.string.device_badge),
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
@@ -1663,7 +1553,7 @@ private fun SkeletonBookRow(kind: BookKind, progress: Int?) {
         Column(Modifier.weight(1f)) {
             LoadingTitle(style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(7.dp))
-            KindBadge(kind = kind, online = false)
+            KindBadge(kind = kind)
         }
     }
 }

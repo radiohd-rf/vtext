@@ -74,6 +74,32 @@
 
     <!-- Библиотека -->
     <string name="library_title">Библиотека</string>
+    <string name="tab_my_books">Мои книги</string>
+    <string name="tab_library">Библиотека</string>
+    <string name="tab_search">Поиск</string>
+    <string name="tab_settings">Настройки</string>
+    <string name="my_books_title">Мои книги</string>
+    <string name="open_book_title">Открытая книга</string>
+    <string name="recently_opened">Недавно открытые</string>
+    <string name="my_books_all">Все мои книги</string>
+    <string name="my_books_on_device">Сохранены на устройстве</string>
+    <string name="my_books_device_badge">на устройстве</string>
+    <string name="open_book_no_excerpt">Продолжите чтение — здесь появится отрывок</string>
+    <string name="continue_reading">Продолжить читать</string>
+    <string name="continue_listening">Продолжить слушать</string>
+    <string name="progress_chapter_percent">Глава %1$d · %2$d%%</string>
+    <string name="book_percent">%1$d%%</string>
+    <string name="my_books_empty_title">В «Моих книгах» пока пусто</string>
+    <string name="my_books_empty_hint">Добавьте книгу с устройства или выберите её в «Библиотеке».</string>
+    <string name="my_books_empty_list">Здесь пока нет книг</string>
+    <string name="import_in_progress">Подготовка…</string>
+    <string name="import_percent">%1$d%%</string>
+    <string name="search_prompt">Начните вводить название книги или автора</string>
+    <string name="search_empty">Ничего не найдено</string>
+    <string name="search_found">Найдено: %1$d</string>
+    <string name="library_add_to_my">Добавить в мои книги</string>
+    <string name="library_remove_from_my">Убрать из моих книг</string>
+    <string name="library_empty_catalog">В облачной библиотеке пока нет книг</string>
     <plurals name="books_count">
         <item quantity="one">%1$d книга</item>
         <item quantity="few">%1$d книги</item>
@@ -108,7 +134,7 @@
     <string name="book_action_edit">Редактировать</string>
     <string name="download_book">Скачать книгу</string>
     <string name="download_cancel">Отменить скачивание</string>
-    <string name="download_remove">Удалить скачанное</string>
+    <string name="delete_from_device">Удалить с устройства</string>
     <string name="download_progress">Скачивание · %1$d%%</string>
     <string name="download_failed_count">Не скачалось: %1$d</string>
     <string name="download_partial">Скачано %1$d из %2$d · осталось %3$s</string>
@@ -119,7 +145,7 @@
     <string name="book_edit_author">Автор</string>
     <string name="book_edit_save">Сохранить</string>
     <string name="delete_selected_title">Удалить книги</string>
-    <string name="delete_selected_message">Удалить выбранные книги (%1$d)? Прогресс чтения будет потерян.</string>
+    <string name="delete_selected_message">Удалить выбранные книги (%1$d) с устройства? Облачные книги останутся в библиотеке, локальные будут удалены вместе с прогрессом.</string>
     <string name="no_results_title">Ничего не найдено</string>
     <string name="no_results_hint">По запросу «%1$s» книг нет. Попробуйте другое название или автора.</string>
     <string name="reset_search">Сбросить поиск</string>
@@ -163,7 +189,6 @@
     <string name="audio_link_invalid">Нужна публичная ссылка вида https://disk.yandex.ru/d/…</string>
     <string name="kind_audio">Аудиокнига</string>
     <string name="kind_text">Книга</string>
-    <string name="kind_audio_online">Аудиокнига · онлайн</string>
     <string name="add_text_book">Печатная книга</string>
     <string name="add_text_book_hint">TXT, FB2, EPUB, PDF, DOCX</string>
     <string name="add_audio_book">Аудиокнига с телефона</string>
@@ -246,14 +271,8 @@
     <string name="cloud_synced">Добавлено: %1$d · Обновлено: %2$d</string>
     <string name="cloud_missing_count"> · нет в облаке: %1$d</string>
     <string name="cloud_disconnect">Отключить</string>
-    <string name="deleted_books_count">Удалённые книги · %1$d</string>
-    <string name="deleted_books_title">Удалённые книги</string>
-    <string name="deleted_books_empty">Здесь появятся книги, удалённые из приложения</string>
-    <string name="deleted_book_available">Доступна в облаке</string>
-    <string name="deleted_book_missing">Не найдена в облаке</string>
-    <string name="deleted_book_restore">Вернуть</string>
-    <string name="deleted_book_remove">Удалить из списка</string>
     <string name="cloud_badge">Из облака</string>
+    <string name="device_badge">С устройства</string>
     <string name="cloud_missing">нет в облаке</string>
     <string name="cloud_add_title">Новая облачная библиотека</string>
     <string name="cloud_add">Добавить библиотеку</string>

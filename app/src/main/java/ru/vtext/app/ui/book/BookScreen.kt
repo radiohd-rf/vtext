@@ -98,6 +98,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import java.util.Locale
 import kotlin.math.abs
 import ru.vtext.app.R
+import ru.vtext.app.ui.components.CircleArrowButton
 import ru.vtext.app.VtextApp
 import ru.vtext.app.domain.TextMarkup
 import ru.vtext.app.domain.model.Book
@@ -177,12 +178,11 @@ fun BookScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.Default.KeyboardArrowDown,
-                            contentDescription = stringResource(R.string.collapse),
-                        )
-                    }
+                    CircleArrowButton(
+                        onClick = onBack,
+                        iconRes = R.drawable.ic_collapse_circle,
+                        contentDescription = stringResource(R.string.collapse),
+                    )
                 },
                 actions = {
                     if (state.book != null) {

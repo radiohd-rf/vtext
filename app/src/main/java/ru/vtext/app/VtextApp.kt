@@ -6,7 +6,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import ru.vtext.app.domain.parser.PdfBoxSetup
-import ru.vtext.app.data.AudioBookmarkStore
 import ru.vtext.app.data.AudioProgressStore
 import ru.vtext.app.data.AudioRepository
 import ru.vtext.app.data.BookRepository
@@ -98,13 +97,21 @@ class AppContainer(application: Application, private val appScope: CoroutineScop
     }
     val audioProgress = AudioProgressStore(application)
     val audioPlayerSettings = ru.vtext.app.data.AudioPlayerSettingsStore(application)
-    val audioBookmarks = AudioBookmarkStore(application)
     /** Скачивание облачных дорожек: качаем по одной, живёт в scope приложения. */
     val audioDownloads: ru.vtext.app.data.AudioDownloadManager by lazy {
         ru.vtext.app.data.AudioDownloadManager(
             application,
             repository,
             audioRepository,
+            yandexDisk,
+            appScope,
+        )
+    }
+    /** Скачивание текстов из облака по кнопке: файл, разбор и EPUB. */
+    val textDownloads: ru.vtext.app.data.TextDownloadManager by lazy {
+        ru.vtext.app.data.TextDownloadManager(
+            application,
+            repository,
             yandexDisk,
             appScope,
         )
@@ -116,7 +123,6 @@ class AppContainer(application: Application, private val appScope: CoroutineScop
             audioRepository,
             audioProgress,
             playbackSettings,
-            audioBookmarks,
             yandexDisk,
             audioDownloads,
         ).also { coordinator ->
@@ -143,6 +149,7 @@ class AppContainer(application: Application, private val appScope: CoroutineScop
             progressStore.clear(bookId)
             audioProgress.clear(bookId)
             audioDownloads.forget(bookId)
+            textDownloads.forget(bookId)
             audioPlayback.clearIfBook(bookId)
         }
     }

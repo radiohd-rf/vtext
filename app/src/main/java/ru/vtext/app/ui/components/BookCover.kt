@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.vtext.app.domain.model.BookKind
@@ -48,6 +49,8 @@ fun BookCover(
     modifier: Modifier = Modifier,
     corner: Dp = 14.dp,
     showFormat: Boolean = true,
+    /** Если постера нет — писать в заглушке название и автора (для карусели). */
+    showTitleFallback: Boolean = false,
 ) {
     val shape = RoundedCornerShape(corner)
     val cover = rememberCoverBitmap(book.coverPath)
@@ -67,7 +70,7 @@ fun BookCover(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                CoverFallback(book, corner)
+                CoverFallback(book, corner, showTitleFallback)
             }
             if (showFormat) {
                 if (book.kind == BookKind.AUDIO) {
@@ -84,7 +87,7 @@ fun BookCover(
 }
 
 @Composable
-private fun CoverFallback(book: Book, corner: Dp) {
+private fun CoverFallback(book: Book, corner: Dp, showTitle: Boolean) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -92,29 +95,56 @@ private fun CoverFallback(book: Book, corner: Dp) {
             .background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 10.dp),
-        ) {
-            Text(
-                text = initials(book.title),
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 30.sp,
-                    lineHeight = 34.sp,
-                ),
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-            )
-            Spacer(Modifier.height(8.dp))
-            Box(
-                Modifier
-                    .width(22.dp)
-                    .height(2.dp)
-                    .background(MaterialTheme.colorScheme.secondary),
-            )
+        if (showTitle) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(10.dp),
+            ) {
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    textAlign = TextAlign.Center,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                book.author?.takeIf { it.isNotBlank() }?.let { author ->
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = author,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 10.dp),
+            ) {
+                Text(
+                    text = initials(book.title),
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 30.sp,
+                        lineHeight = 34.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                )
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .width(22.dp)
+                        .height(2.dp)
+                        .background(MaterialTheme.colorScheme.secondary),
+                )
+            }
         }
     }
 }

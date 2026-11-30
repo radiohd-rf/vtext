@@ -55,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import ru.vtext.app.R
+import ru.vtext.app.ui.components.CircleArrowButton
 
 /**
  * Поле поиска читалки — одно на страницу поиска и на блокнот: одинаковые
@@ -178,13 +179,12 @@ fun ReaderSearchOverlay(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onClose) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.back),
-                        tint = colors.text,
-                    )
-                }
+                CircleArrowButton(
+                    onClick = onClose,
+                    iconRes = R.drawable.ic_back_circle,
+                    contentDescription = stringResource(R.string.back),
+                    tint = colors.text,
+                )
                 Text(
                     text = stringResource(R.string.reader_search_title),
                     style = MaterialTheme.typography.headlineSmall,

@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Calendar
 import ru.vtext.app.R
+import ru.vtext.app.ui.components.CircleArrowButton
 import ru.vtext.app.data.Annotation
 import ru.vtext.app.data.AnnotationKind
 
@@ -110,12 +111,11 @@ fun AnnotationsScreen(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.back),
-                    )
-                }
+                CircleArrowButton(
+                    onClick = onBack,
+                    iconRes = R.drawable.ic_back_circle,
+                    contentDescription = stringResource(R.string.back),
+                )
                 Text(
                     text = stringResource(R.string.reader_annotations),
                     style = MaterialTheme.typography.headlineSmall,
@@ -402,12 +402,11 @@ fun NoteEditorScreen(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onCancel) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.back),
-                    )
-                }
+                CircleArrowButton(
+                    onClick = onCancel,
+                    iconRes = R.drawable.ic_back_circle,
+                    contentDescription = stringResource(R.string.back),
+                )
                 Text(
                     text = stringResource(R.string.note_new_title),
                     style = MaterialTheme.typography.titleMedium,
