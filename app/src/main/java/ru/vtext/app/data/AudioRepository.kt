@@ -160,6 +160,7 @@ class AudioRepository(
                     startMs = item.optLong("startMs", 0L),
                     remote = item.optBoolean("remote", false),
                     sizeBytes = item.optLong("sizeBytes", 0L),
+                    localPath = item.optString("localPath").ifBlank { null },
                 )
             }.filter { it.path.isNotBlank() && (it.remote || File(it.path).isFile) }
         }.getOrDefault(emptyList())
@@ -229,8 +230,45 @@ class AudioRepository(
         if (changed) {
             writeTracks(books.bookDir(bookId), merged)
             books.saveMeta(book.copy(chapterCount = merged.size))
+            // Дорожку переименовали в облаке — её скачанная копия осталась бы
+            // мусором в audio/: убираем файлы, на которые больше никто не ссылается.
+            pruneDownloaded(bookId, merged.mapNotNull { it.localPath }.toSet())
         }
         merged
+    }
+
+    /** Запоминает или сбрасывает локальную копию дорожки в tracks.json. */
+    suspend fun updateLocalPath(bookId: String, cloudPath: String, localPath: String?) =
+        withContext(Dispatchers.IO) {
+            val current = tracks(bookId)
+            if (current.none { it.path == cloudPath }) return@withContext
+            val updated = current.map { track ->
+                if (track.path == cloudPath) track.copy(localPath = localPath) else track
+            }
+            writeTracks(books.bookDir(bookId), updated)
+        }
+
+    /** Сбрасывает все локальные копии книги (файлы удаляет вызывающий). */
+    suspend fun clearLocalPaths(bookId: String) = withContext(Dispatchers.IO) {
+        val current = tracks(bookId)
+        if (current.isEmpty()) return@withContext
+        writeTracks(books.bookDir(bookId), current.map { it.copy(localPath = null) })
+    }
+
+    /** Удаляет из audio/ файлы, на которые не ссылается ни одна дорожка. */
+    suspend fun pruneDownloaded(bookId: String, keep: Set<String>) = withContext(Dispatchers.IO) {
+        val dir = File(books.bookDir(bookId), "audio")
+        val files = dir.listFiles() ?: return@withContext
+        val alive = keep.mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }.toSet()
+        val fresh = System.currentTimeMillis() - 5 * 60_000L
+        files.forEach { file ->
+            // Недокачанные .part не трогаем: их пишет менеджер загрузок.
+            // Только что сохранённый файл тоже: tracks.json мог ещё не обновиться.
+            if (!file.isFile) return@forEach
+            if (file.name.endsWith(".part")) return@forEach
+            if (file.lastModified() > fresh) return@forEach
+            if (file.canonicalPath !in alive) file.delete()
+        }
     }
 
     /** Аудиофайлы облачной книги: подпапка библиотеки или вся папка отдельной ссылки. */
@@ -259,7 +297,8 @@ class AudioRepository(
                     .put("durationMs", track.durationMs)
                     .put("startMs", track.startMs)
                     .put("remote", track.remote)
-                    .put("sizeBytes", track.sizeBytes),
+                    .put("sizeBytes", track.sizeBytes)
+                    .apply { track.localPath?.let { put("localPath", it) } },
             )
         }
         File(dir, "tracks.json").writeText(array.toString())

@@ -65,6 +65,10 @@ class PlaybackCoordinator(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /** Когда озвучку запускали/загружали: библиотека выбирает по нему мини-плеер. */
+    var lastActiveAt: Long = 0L
+        private set
+
     private val _state = MutableStateFlow(
         PlayerState(
             engineState = engine.state.value,
@@ -115,6 +119,7 @@ class PlaybackCoordinator(
 
     fun load(book: Book, chapterIndex: Int, segmentIndex: Int, autoPlay: Boolean) {
         if (book.chapters.isEmpty()) return
+        lastActiveAt = System.currentTimeMillis()
         val safeChapter = chapterIndex.coerceIn(0, book.chapters.lastIndex)
         val segmentCount = book.chapters[safeChapter].segments.size
         val safeSegment = segmentIndex.coerceIn(0, (segmentCount - 1).coerceAtLeast(0))
@@ -155,6 +160,7 @@ class PlaybackCoordinator(
         advanceJob?.cancel()
         var current = _state.value
         if (current.bookId == null) return
+        lastActiveAt = System.currentTimeMillis()
         if (current.isFinished) {
             // Книга дочитана: начинаем заново с первого фрагмента.
             _state.update {

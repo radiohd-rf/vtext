@@ -10,7 +10,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import ru.vtext.app.R
+import ru.vtext.app.data.ReaderOrientation
 import ru.vtext.app.data.ReaderSettingsStore
+import ru.vtext.app.data.ReaderTapZones
 
 /** Тема фона читалки: пять пресетов, последний следует системной. */
 enum class ReaderTheme(val id: String) {
@@ -96,7 +98,28 @@ data class ReaderStyle(
     val scrollMode: Boolean = false,
     /** true — текст выровнен по ширине страницы, false — по левому краю. */
     val justify: Boolean = false,
+    /** Где тап листает страницу. */
+    val tapZones: ReaderTapZones = ReaderTapZones.BOTH,
+    /** Поменять местами левую и правую зоны. */
+    val invertZones: Boolean = false,
+    /** Листать кнопками громкости. */
+    val volumeKeys: Boolean = false,
+    /** Менять яркость вертикальным свайпом по левому краю. */
+    val brightnessGesture: Boolean = false,
+    /** Показывать номер страницы в подвале. */
+    val pageNumbers: Boolean = false,
+    /** Ориентация экрана чтения. */
+    val orientation: ReaderOrientation = ReaderOrientation.SYSTEM,
+    /** Показывать системную навигацию. */
+    val systemNavVisible: Boolean = true,
 )
+
+/**
+ * Единая подсветка цитат и заметок — циан (голубой), одна на все темы.
+ * Не зависит от темы читалки: на белой, сепии, серой и чёрной странице
+ * подсветка одна и та же.
+ */
+val ReaderMarkColor = Color(0x9900FFFF)
 
 data class ReaderColors(
     val background: Color,
@@ -119,7 +142,7 @@ private val WHITE_COLORS = ReaderColors(
     accent = Color(0xFF1F5A54),
     line = Color(0xFFECECEC),
     selection = Color(0x3D1F5A54),
-    mark = Color(0x241F5A54),
+    mark = ReaderMarkColor,
 )
 
 private val SEPIA_COLORS = ReaderColors(
@@ -130,7 +153,7 @@ private val SEPIA_COLORS = ReaderColors(
     accent = Color(0xFF8A5F24),
     line = Color(0xFFDDCDAF),
     selection = Color(0x3D8A5F24),
-    mark = Color(0x248A5F24),
+    mark = ReaderMarkColor,
 )
 
 private val GRAY_COLORS = ReaderColors(
@@ -141,7 +164,7 @@ private val GRAY_COLORS = ReaderColors(
     accent = Color(0xFF8FCFC4),
     line = Color(0xFF52565C),
     selection = Color(0x4A8FCFC4),
-    mark = Color(0x2E8FCFC4),
+    mark = ReaderMarkColor,
 )
 
 private val BLACK_COLORS = ReaderColors(
@@ -152,7 +175,7 @@ private val BLACK_COLORS = ReaderColors(
     accent = Color(0xFF8FCFC4),
     line = Color(0xFF262626),
     selection = Color(0x4A8FCFC4),
-    mark = Color(0x308FCFC4),
+    mark = ReaderMarkColor,
 )
 
 fun ReaderTheme.colors(systemDark: Boolean): ReaderColors = when (this) {
@@ -223,6 +246,13 @@ fun ReaderSettingsStore.toStyle(): ReaderStyle = ReaderStyle(
     brightness = brightness,
     scrollMode = scrollMode,
     justify = justify,
+    tapZones = tapZones,
+    invertZones = invertZones,
+    volumeKeys = volumeKeys,
+    brightnessGesture = brightnessGesture,
+    pageNumbers = pageNumbers,
+    orientation = orientation,
+    systemNavVisible = systemNavVisible,
 )
 
 fun ReaderSettingsStore.save(style: ReaderStyle) {
@@ -235,6 +265,13 @@ fun ReaderSettingsStore.save(style: ReaderStyle) {
     brightness = style.brightness
     scrollMode = style.scrollMode
     justify = style.justify
+    tapZones = style.tapZones
+    invertZones = style.invertZones
+    volumeKeys = style.volumeKeys
+    brightnessGesture = style.brightnessGesture
+    pageNumbers = style.pageNumbers
+    orientation = style.orientation
+    systemNavVisible = style.systemNavVisible
 }
 
 @Composable

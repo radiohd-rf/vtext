@@ -163,6 +163,9 @@ fun JustifiedText(
     modifier: Modifier = Modifier,
     /** Фоновые пометки (цитаты, текущее выделение) — рисуем прямоугольниками. */
     backgrounds: List<Pair<IntRange, Color>> = emptyList(),
+    /** Подчёркивания заметок — линией своего цвета. */
+    underlines: List<IntRange> = emptyList(),
+    underlineColor: Color = Color.Unspecified,
     onPlan: (TextPlan, Rect) -> Unit = { _, _ -> },
 ) {
     val measurer = rememberTextMeasurer()
@@ -205,6 +208,35 @@ fun JustifiedText(
                         color = bg,
                         topLeft = Offset(x1, plan.lineTops[line]),
                         size = androidx.compose.ui.geometry.Size(x2 - x1, plan.lineBottoms[line] - plan.lineTops[line]),
+                    )
+                }
+            }
+            // Подчёркивание заметок: та же геометрия, что у фонов, но линией.
+            underlines.forEach { range ->
+                if (underlineColor == Color.Unspecified) return@forEach
+                if (range.last + 1 <= range.first) return@forEach
+                val from = range.first
+                val to = range.last + 1
+                plan.lineTops.indices.forEach { line ->
+                    val onLine = plan.runs.filter { it.top == plan.lineTops[line] }
+                    val touched = onLine.filter { it.start < to && it.start + it.length > from }
+                    if (touched.isEmpty()) return@forEach
+                    val first = touched.first()
+                    val last = touched.last()
+                    val x1 = first.x + first.layout.getCursorRect(
+                        (from - first.start).coerceIn(0, first.length),
+                    ).left
+                    val x2 = last.x + last.layout.getCursorRect(
+                        (to - last.start).coerceIn(0, last.length),
+                    ).left
+                    if (x2 <= x1) return@forEach
+                    val y = plan.lineBottoms[line] - 1.dp.toPx()
+                    drawLine(
+                        color = underlineColor,
+                        start = Offset(x1, y),
+                        end = Offset(x2, y),
+                        strokeWidth = 1.5.dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
                     )
                 }
             }

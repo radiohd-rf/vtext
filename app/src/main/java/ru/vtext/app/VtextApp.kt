@@ -29,9 +29,10 @@ class VtextApp : Application() {
     override fun onCreate() {
         super.onCreate()
         PdfBoxSetup.attach(this)
-        container = AppContainer(this)
+        container = AppContainer(this, appScope)
         appScope.launch {
             runCatching { container.repository.cleanupOrphans() }
+            runCatching { container.audioDownloads.cleanupPartials() }
             // Одноразовая уборка встроенных книг прежних версий: не держим
             // главный поток на старте.
             runCatching { container.audioRepository.removeLegacySeededBooks { bookId ->
@@ -48,8 +49,7 @@ class VtextApp : Application() {
     }
 }
 
-class AppContainer(application: Application) {
-    val repository = BookRepository(application)
+class AppContainer(application: Application, private val appScope: CoroutineScope) {    val repository = BookRepository(application)
     val progressStore = ProgressStore(application)
     val updates = ru.vtext.app.data.UpdateRepository(application)
     val appearance = ru.vtext.app.data.AppearanceSettingsStore(application)
@@ -61,12 +61,20 @@ class AppContainer(application: Application) {
     val annotations = ru.vtext.app.data.AnnotationStore(application)
     val pdfNotes = ru.vtext.app.ui.pdf.PdfNotesStore(application)
     val bookFlags = ru.vtext.app.data.BookFlagsStore(application)
+    val readingStats = ru.vtext.app.data.ReadingStatsStore(application)
+
+    /** Кнопки громкости листают страницы, пока открыта читалка. */
+    @Volatile
+    var readerPageTurnEnabled: Boolean = false
+
+    /** Команды «предыдущая/следующая страница» из кнопок громкости. */
+    val readerPageTurn = kotlinx.coroutines.flow.MutableSharedFlow<Int>(extraBufferCapacity = 4)
 
     // Тяжёлые части поднимаем по требованию: TTS-движок создаёт TextToSpeech,
     // аудиоплеер — ExoPlayer, а на холодном старте они не нужны.
     val ttsManager: TtsManager by lazy { TtsManager(application, ttsSettings, playbackSettings) }
     val speechEngine: SpeechEngine by lazy { ttsManager }
-    val playback: PlaybackCoordinator by lazy {
+    private val playbackLazy = lazy {
         PlaybackCoordinator(
             application,
             progressStore,
@@ -77,6 +85,11 @@ class AppContainer(application: Application) {
             ttsManager,
         )
     }
+    val playback: PlaybackCoordinator get() = playbackLazy.value
+
+    /** Озвучка, только если её уже запускали: библиотеке нужен мини-плеер. */
+    val playbackOrNull: PlaybackCoordinator?
+        get() = if (playbackLazy.isInitialized()) playbackLazy.value else null
 
     // Аудиокниги: отдельный плеер, чтобы не смешивать время с текстовыми фрагментами.
     val yandexDisk: ru.vtext.app.data.YandexDiskClient by lazy { ru.vtext.app.data.YandexDiskClient() }
@@ -86,7 +99,17 @@ class AppContainer(application: Application) {
     val audioProgress = AudioProgressStore(application)
     val audioPlayerSettings = ru.vtext.app.data.AudioPlayerSettingsStore(application)
     val audioBookmarks = AudioBookmarkStore(application)
-    val audioPlayback: AudioPlaybackCoordinator by lazy {
+    /** Скачивание облачных дорожек: качаем по одной, живёт в scope приложения. */
+    val audioDownloads: ru.vtext.app.data.AudioDownloadManager by lazy {
+        ru.vtext.app.data.AudioDownloadManager(
+            application,
+            repository,
+            audioRepository,
+            yandexDisk,
+            appScope,
+        )
+    }
+    private val audioPlaybackLazy = lazy {
         AudioPlaybackCoordinator(
             application,
             repository,
@@ -95,8 +118,20 @@ class AppContainer(application: Application) {
             playbackSettings,
             audioBookmarks,
             yandexDisk,
-        )
+            audioDownloads,
+        ).also { coordinator ->
+            // Скачали или удалили файл — список дорожек в плеере обновляем.
+            audioDownloads.addListener { bookId -> coordinator.onTracksChanged(bookId) }
+        }
     }
+    val audioPlayback: AudioPlaybackCoordinator get() = audioPlaybackLazy.value
+
+    /**
+     * Плеер, только если он уже создан (ExoPlayer тяжёлый). Библиотеке нужен
+     * мини-плеер, но поднимать ради него проигрыватель на старте не хочется.
+     */
+    val audioPlaybackOrNull: AudioPlaybackCoordinator?
+        get() = if (audioPlaybackLazy.isInitialized()) audioPlaybackLazy.value else null
     val cloudLibrary: ru.vtext.app.data.CloudLibraryRepository by lazy {
         ru.vtext.app.data.CloudLibraryRepository(
             application,
@@ -107,6 +142,7 @@ class AppContainer(application: Application) {
             // Книги отключённой библиотеки удалены — убираем и их следы.
             progressStore.clear(bookId)
             audioProgress.clear(bookId)
+            audioDownloads.forget(bookId)
             audioPlayback.clearIfBook(bookId)
         }
     }

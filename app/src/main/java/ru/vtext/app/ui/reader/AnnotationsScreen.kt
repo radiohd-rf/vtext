@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,20 +25,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,31 +52,57 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Calendar
 import ru.vtext.app.R
 import ru.vtext.app.data.Annotation
 import ru.vtext.app.data.AnnotationKind
 
-/** Лист «Цитаты и заметки»: две вкладки, переход к месту, шаринг и удаление. */
+/**
+ * Лист «Цитаты и заметки»: поиск, фильтры по типу, переход к месту, шаринг и удаление.
+ * У каждой записи видно, когда она сделана и на каком месте книги.
+ */
 @Composable
 fun AnnotationsScreen(
     annotations: List<Annotation>,
     initialTab: AnnotationKind,
+    percentOf: (Annotation) -> Int = { -1 },
     onBack: () -> Unit,
     onOpen: (Annotation) -> Unit,
     onDelete: (Annotation) -> Unit,
 ) {
     val context = LocalContext.current
-    var tab by remember { mutableIntStateOf(if (initialTab == AnnotationKind.NOTE) 1 else 0) }
-    val kind = if (tab == 0) AnnotationKind.QUOTE else AnnotationKind.NOTE
-    val visible = annotations.filter { it.kind == kind }
+    var filter by remember {
+        mutableStateOf<AnnotationKind?>(if (initialTab == AnnotationKind.NOTE) AnnotationKind.NOTE else null)
+    }
+    var query by remember { mutableStateOf("") }
+
+    val quotes = annotations.count { it.kind == AnnotationKind.QUOTE }
+    val notes = annotations.count { it.kind == AnnotationKind.NOTE }
+
+    val visible = remember(annotations, filter, query) {
+        val needle = query.trim().lowercase()
+        annotations
+            .filter { filter == null || it.kind == filter }
+            .filter { annotation ->
+                needle.isEmpty() ||
+                    annotation.text.lowercase().contains(needle) ||
+                    annotation.note.lowercase().contains(needle)
+            }
+            .sortedByDescending { it.createdAt }
+    }
 
     Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
+        // Фон тянется под строку состояния: отступ даём содержимому, иначе
+        // над шапкой остаётся полоса чужого (затемнённого) фона.
+        modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .imePadding(),
+        ) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -97,26 +126,52 @@ fun AnnotationsScreen(
                 )
                 Spacer(Modifier.width(48.dp))
             }
-            PrimaryTabRow(selectedTabIndex = tab) {
-                Tab(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    text = { Text(stringResource(R.string.annotations_quotes)) },
-                )
-                Tab(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    text = { Text(stringResource(R.string.annotations_notes)) },
-                )
+
+            // Поиск по цитатам и заметкам.
+            ReaderSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = stringResource(R.string.annotations_search_hint),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            )
+
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 36.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = filter == null,
+                        onClick = { filter = null },
+                        label = { Text("${stringResource(R.string.annotations_all)} ${annotations.size}") },
+                        colors = FilterChipDefaults.filterChipColors(),
+                    )
+                    FilterChip(
+                        selected = filter == AnnotationKind.QUOTE,
+                        onClick = { filter = AnnotationKind.QUOTE },
+                        label = { Text("${stringResource(R.string.annotations_quotes)} $quotes") },
+                    )
+                    FilterChip(
+                        selected = filter == AnnotationKind.NOTE,
+                        onClick = { filter = AnnotationKind.NOTE },
+                        label = { Text("${stringResource(R.string.annotations_notes)} $notes") },
+                    )
+                }
             }
+
             if (visible.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         text = stringResource(
-                            if (kind == AnnotationKind.QUOTE) {
-                                R.string.annotations_quotes_empty
-                            } else {
-                                R.string.annotations_notes_empty
+                            when {
+                                query.isNotBlank() -> R.string.annotations_nothing_found
+                                filter == AnnotationKind.QUOTE -> R.string.annotations_quotes_empty
+                                filter == AnnotationKind.NOTE -> R.string.annotations_notes_empty
+                                else -> R.string.annotations_notes_empty
                             },
                         ),
                         style = MaterialTheme.typography.bodyMedium,
@@ -134,6 +189,7 @@ fun AnnotationsScreen(
                     items(visible, key = { it.id }) { annotation ->
                         AnnotationRow(
                             annotation = annotation,
+                            percent = percentOf(annotation),
                             onClick = { onOpen(annotation) },
                             onShare = { sharePlainText(context, annotation.text) },
                             onCopy = { copyPlainText(context, annotation.text) },
@@ -147,9 +203,27 @@ fun AnnotationsScreen(
     }
 }
 
+/** Метка «PDF»: пометка сделана в оригинале, а не в тексте книги. */
+@Composable
+internal fun PdfSourceBadge(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(
+            text = "PDF",
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+        )
+    }
+}
+
 @Composable
 private fun AnnotationRow(
     annotation: Annotation,
+    percent: Int,
     onClick: () -> Unit,
     onShare: () -> Unit,
     onCopy: () -> Unit,
@@ -169,14 +243,6 @@ private fun AnnotationRow(
                 .padding(bottom = 12.dp),
         ) {
             // Сверху — выделенный текст, под ним — заметка пользователя.
-            if (annotation.page >= 0) {
-                Text(
-                    text = stringResource(R.string.pdf_page_number, annotation.page + 1),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
             Text(
                 text = annotation.text,
                 style = MaterialTheme.typography.bodyLarge,
@@ -192,6 +258,37 @@ private fun AnnotationRow(
                     maxLines = 6,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Метка «PDF» стоит слева от даты: сразу видно, что пометка
+                // сделана в оригинале, а не в тексте книги.
+                if (annotation.page >= 0) {
+                    PdfSourceBadge()
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    text = formatAnnotationDate(annotation.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (percent in 0..100) {
+                    Text(
+                        text = " · $percent%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (annotation.page >= 0) {
+                    Text(
+                        text = " · " + stringResource(
+                            R.string.pdf_page_number,
+                            annotation.page + 1,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         Box {
@@ -230,6 +327,55 @@ private fun AnnotationRow(
     }
 }
 
+/** «сегодня», «вчера», «N дн. назад», иначе дата «12.11.26». */
+internal fun formatAnnotationDate(
+    createdAt: Long,
+    now: Long = System.currentTimeMillis(),
+): String {
+    if (createdAt <= 0L) return ""
+    val zone = java.util.TimeZone.getDefault()
+    val today = Calendar.getInstance(zone).apply {
+        timeInMillis = now
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val day = Calendar.getInstance(zone).apply {
+        timeInMillis = createdAt
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val days = ((today - day) / 86_400_000L).toInt()
+    return when {
+        days <= 0 -> "сегодня"
+        days == 1 -> "вчера"
+        days < 7 -> "$days дн. назад"
+        else -> {
+            val calendar = Calendar.getInstance(zone).apply { timeInMillis = createdAt }
+            val d = calendar.get(Calendar.DAY_OF_MONTH)
+            val m = calendar.get(Calendar.MONTH) + 1
+            val y = calendar.get(Calendar.YEAR) % 100
+            "%02d.%02d.%02d".format(d, m, y)
+        }
+    }
+}
+
+internal fun sharePlainText(context: Context, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(intent, null))
+}
+
+internal fun copyPlainText(context: Context, text: String) {
+    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    manager.setPrimaryClip(ClipData.newPlainText(null, text))
+}
+
 /** Экран новой заметки: слева «←», справа галочка, заголовок по центру. */
 @Composable
 fun NoteEditorScreen(
@@ -240,14 +386,13 @@ fun NoteEditorScreen(
     onSave: () -> Unit,
 ) {
     Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
+        modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
         Column(
             Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
                 .imePadding(),
         ) {
             Row(
@@ -301,17 +446,4 @@ fun NoteEditorScreen(
             }
         }
     }
-}
-
-fun sharePlainText(context: Context, text: String) {
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, text)
-    }
-    context.startActivity(Intent.createChooser(intent, null))
-}
-
-fun copyPlainText(context: Context, text: String) {
-    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    manager.setPrimaryClip(ClipData.newPlainText(null, text))
 }

@@ -140,6 +140,9 @@ class ReaderViewModel(
     private val bookmarks: BookmarkStore,
     private val settings: ReaderSettingsStore,
     private val annotationStore: AnnotationStore,
+    /** Позиция из плеера озвучки; -1 — открывать по сохранённому прогрессу. */
+    private val startChapter: Int = -1,
+    private val startSegment: Int = -1,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ReaderUiState(style = settings.toStyle()))
@@ -167,7 +170,10 @@ class ReaderViewModel(
                             chapter.segments.joinToString("\n")
                         },
                     ))
-            val (chapter, segment) = progressStore.load(bookId)
+            val (savedChapter, savedSegment) = progressStore.load(bookId)
+            // Переход из плеера озвучки важнее сохранённого прогресса.
+            val chapter = if (startChapter >= 0) startChapter else savedChapter
+            val segment = if (startChapter >= 0 && startSegment >= 0) startSegment else savedSegment
             val safeChapter = chapter.coerceIn(0, (book.chapters.size - 1).coerceAtLeast(0))
             val startIndex = items.indexOfFirst {
                 it is ReaderItem.Paragraph &&
@@ -424,6 +430,8 @@ class ReaderViewModel(
             bookmarks: BookmarkStore,
             settings: ReaderSettingsStore,
             annotationStore: AnnotationStore,
+            startChapter: Int = -1,
+            startSegment: Int = -1,
         ) = viewModelFactory {
             initializer {
                 ReaderViewModel(
@@ -433,6 +441,8 @@ class ReaderViewModel(
                     bookmarks,
                     settings,
                     annotationStore,
+                    startChapter,
+                    startSegment,
                 )
             }
         }

@@ -30,6 +30,7 @@ import ru.vtext.app.player.PlaybackService
 import ru.vtext.app.ui.audio.AudioPlayerScreen
 import ru.vtext.app.ui.audio.AudioPlayerSettingsScreen
 import ru.vtext.app.ui.audio.AudioPlayerViewModel
+import ru.vtext.app.ui.audio.DownloadsScreen
 import ru.vtext.app.ui.book.BookScreen
 import ru.vtext.app.ui.library.LibraryScreen
 import ru.vtext.app.ui.pdf.PdfViewerScreen
@@ -43,6 +44,28 @@ import ru.vtext.app.ui.theme.VtextTheme
 class MainActivity : ComponentActivity() {
 
     private var pendingBookId by mutableStateOf<String?>(null)
+
+    /**
+     * Кнопки громкости листают страницы, пока открыта читалка и включена
+     * настройка «Листать кнопками громкости» (флаг ставит ReaderScreen).
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            val container = (application as VtextApp).container
+            if (container.readerPageTurnEnabled) {
+                val direction = when (event.keyCode) {
+                    android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> 1
+                    android.view.KeyEvent.KEYCODE_VOLUME_UP -> -1
+                    else -> 0
+                }
+                if (direction != 0) {
+                    container.readerPageTurn.tryEmit(direction)
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun onStart() {
         super.onStart()
@@ -116,24 +139,35 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
                 onOpenBook = { bookId -> navController.navigate("reader/$bookId") },
                 onOpenAudio = { bookId -> navController.navigate("audio/$bookId") },
                 onSettings = { navController.navigate("settings") },
+                onContinueReading = { bookId, chapter, segment ->
+                    navController.navigate("reader/$bookId?chapter=$chapter&segment=$segment")
+                },
             )
         }
         composable(
-            route = "reader/{bookId}",
-            arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
+            route = "reader/{bookId}?chapter={chapter}&segment={segment}",
+            arguments = listOf(
+                navArgument("bookId") { type = NavType.StringType },
+                navArgument("chapter") { type = NavType.IntType; defaultValue = -1 },
+                navArgument("segment") { type = NavType.IntType; defaultValue = -1 },
+            ),
         ) { entry ->
             val bookId = entry.arguments?.getString("bookId").orEmpty()
+            val chapter = entry.arguments?.getInt("chapter") ?: -1
+            val segment = entry.arguments?.getInt("segment") ?: -1
             ReaderScreen(
                 bookId = bookId,
                 onBack = { navController.popBackStack() },
                 onOpenPdf = { page ->
                     navController.navigate("pdf/$bookId?page=$page")
                 },
-                onListen = { chapter, segment ->
-                    navController.navigate("book/$bookId?chapter=$chapter&segment=$segment")
+                onListen = { chapterIndex, segmentIndex ->
+                    navController.navigate("book/$bookId?chapter=$chapterIndex&segment=$segmentIndex")
                 },
                 jumpTo = readerJump,
                 onJumpConsumed = { readerJump = null },
+                startChapter = chapter,
+                startSegment = segment,
             )
         }
         composable(
@@ -172,6 +206,11 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
                 startSegment = segment,
                 onBack = { navController.popBackStack() },
                 onSettings = { navController.navigate("settings") },
+                onOpenReader = { chapterIndex, segmentIndex ->
+                    navController.navigate(
+                        "reader/$bookId?chapter=$chapterIndex&segment=$segmentIndex",
+                    )
+                },
             )
         }
         composable(
@@ -182,7 +221,10 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
             val context = LocalContext.current
             val container = (context.applicationContext as VtextApp).container
             val audioViewModel: AudioPlayerViewModel = viewModel(
-                factory = AudioPlayerViewModel.factory(container.audioPlayback),
+                factory = AudioPlayerViewModel.factory(
+                    container.audioPlayback,
+                    container.audioDownloads,
+                ),
             )
             AudioPlayerScreen(
                 bookId = bookId,
@@ -194,7 +236,13 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
             )
         }
         composable("audio-settings") {
-            AudioPlayerSettingsScreen(onBack = { navController.popBackStack() })
+            AudioPlayerSettingsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenDownloads = { navController.navigate("downloads") },
+            )
+        }
+        composable("downloads") {
+            DownloadsScreen(onBack = { navController.popBackStack() })
         }
         composable("settings") {
             SettingsScreen(

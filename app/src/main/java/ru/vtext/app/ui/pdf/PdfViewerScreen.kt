@@ -7,10 +7,13 @@ import android.graphics.Color as AndroidColor
 import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,9 +44,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatQuote
@@ -56,7 +58,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -66,7 +67,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -107,6 +107,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import ru.vtext.app.data.Annotation
+import ru.vtext.app.data.AnnotationKind
+import ru.vtext.app.data.Bookmark
+import ru.vtext.app.ui.reader.AnnotationsScreen
+import ru.vtext.app.ui.reader.DialogWindowEffects
+import ru.vtext.app.ui.reader.ReaderBookmarksSheet
 import ru.vtext.app.R
 import ru.vtext.app.VtextApp
 import ru.vtext.app.ui.reader.ReaderThemeStyle
@@ -114,6 +124,7 @@ import ru.vtext.app.ui.reader.toStyle
 
 /** Минимальный и максимальный зум просмотра оригинала PDF. */
 private const val MIN_SCALE = 1f
+
 private const val MAX_SCALE = 4f
 
 /** Битмап рисуем не крупнее этого множителя: выше — только растягиваем, экономим память. */
@@ -256,7 +267,8 @@ fun PdfViewerScreen(
     var selectionAnchor by remember(bookId) { mutableStateOf<Int?>(null) }
     var noteDraft by remember { mutableStateOf<PdfSelection?>(null) }
     var noteText by remember { mutableStateOf("") }
-    var showNotesSheet by remember { mutableStateOf(false) }
+    var showQuotes by remember { mutableStateOf(false) }
+    var showBookmarks by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
 
     fun startSelection(page: Int, word: Int) {
@@ -362,147 +374,45 @@ fun PdfViewerScreen(
     }
 
 
+    // Шапка и подвал прячутся тапом по странице; строка состояния
+    // сворачивается тем же плавным движением через FLAG_FULLSCREEN
+    // (WindowInsetsController.hide() гасит её мгновенно).
+    var uiVisible by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(uiVisible) {
+        val window = (context as? android.app.Activity)?.window ?: return@LaunchedEffect
+        val params = android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN
+        if (uiVisible) window.clearFlags(params) else window.addFlags(params)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            (context as? android.app.Activity)?.window
+                ?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
+    }
+
     ReaderThemeStyle(readerStyle) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbar) },
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = stringResource(R.string.pdf_original),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            if (renderer != null && scale > MIN_SCALE) {
-                                Text(
-                                    text = stringResource(
-                                        R.string.pdf_zoom_percent,
-                                        (scale * 100).roundToInt(),
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back),
+            snackbarHost = {},
+        ) { padding ->
+            Box(Modifier.fillMaxSize()) {
+                // Сверху отступ не оставляем: страница уходит под прозрачную
+                // строку состояния и под шапку. При скрытии интерфейса она уже
+                // занимает весь экран, поэтому пустой полосы не появляется.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(bottom = padding.calculateBottomPadding()),
+                ) {
+                if (renderer == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = stringResource(R.string.pdf_open_error),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                },
-                actions = {
-                    val pageIndex = listState.firstVisibleItemIndex
-                    val bookmarked = notes.any {
-                        it.kind == PdfNoteKind.BOOKMARK && it.page == pageIndex
-                    }
-                    IconButton(
-                        onClick = {
-                            notes = if (bookmarked) {
-                                val mark = notes.first {
-                                    it.kind == PdfNoteKind.BOOKMARK && it.page == pageIndex
-                                }
-                                notesStore.remove(bookId, mark.id)
-                            } else {
-                                notesStore.add(
-                                    bookId,
-                                    PdfNote(
-                                        id = UUID.randomUUID().toString(),
-                                        kind = PdfNoteKind.BOOKMARK,
-                                        page = pageIndex,
-                                        text = pageTexts[pageIndex]?.text
-                                            ?.take(80)
-                                            .orEmpty(),
-                                        createdAt = System.currentTimeMillis(),
-                                    ),
-                                )
-                            }
-                        },
-                    ) {
-                        Icon(
-                            if (bookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                            contentDescription = stringResource(
-                                if (bookmarked) R.string.pdf_bookmark_remove
-                                else R.string.pdf_bookmark_add,
-                            ),
-                            tint = if (bookmarked) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                LocalContentColor.current
-                            },
-                        )
-                    }
-                    IconButton(onClick = { showNotesSheet = true }) {
-                        Icon(
-                            Icons.Filled.Bookmarks,
-                            contentDescription = stringResource(R.string.pdf_notes_action),
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            zoomLocked = !zoomLocked
-                            scope.launch {
-                                snackbar.showSnackbar(
-                                    context.getString(
-                                        if (zoomLocked) {
-                                            R.string.pdf_zoom_locked_hint
-                                        } else {
-                                            R.string.pdf_zoom_unlocked_hint
-                                        },
-                                    ),
-                                )
-                            }
-                        },
-                    ) {
-                        Icon(
-                            if (zoomLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                            contentDescription = stringResource(
-                                if (zoomLocked) R.string.pdf_zoom_unlock
-                                else R.string.pdf_zoom_lock,
-                            ),
-                            tint = if (zoomLocked) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                LocalContentColor.current
-                            },
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
-        bottomBar = {
-            val count = renderer?.pageCount ?: 0
-            if (count > 1) {
-                PdfFooter(
-                    page = currentPage.coerceIn(1, count),
-                    pageCount = count,
-                    onSeek = { fraction ->
-                        val index = ((count - 1) * fraction)
-                            .roundToInt()
-                            .coerceIn(0, count - 1)
-                        scope.launch { listState.scrollToItem(index) }
-                    },
-                )
-            }
-        },
-    ) { padding ->
-        if (renderer == null) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.pdf_open_error),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            return@Scaffold
-        }
-
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+                } else {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
             val density = LocalDensity.current
             val viewportPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
             val contentWidth = maxWidth * scale
@@ -517,6 +427,7 @@ fun PdfViewerScreen(
                     .horizontalScroll(horizontalScroll, enabled = !zoomLocked)
                     .pointerInput(renderer) {
                         detectTapGestures(
+                            onTap = { uiVisible = !uiVisible },
                             onDoubleTap = doubleTap@{ offset ->
                                 if (zoomLocked) return@doubleTap
                                 val old = scale
@@ -588,7 +499,9 @@ fun PdfViewerScreen(
                     modifier = Modifier
                         .width(contentWidth)
                         .fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 8.dp),
+                    // Сверху отступа нет: страница начинается от самого края
+                    // экрана (при скрытом интерфейсе — без полосы над ней).
+                    contentPadding = PaddingValues(top = 0.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(renderer.pageCount) { index ->
@@ -642,7 +555,8 @@ fun PdfViewerScreen(
                 PdfSelectionActions(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(12.dp),
+                        .padding(horizontal = 12.dp)
+                        .padding(top = 12.dp, bottom = if (uiVisible) 120.dp else 12.dp),
                     onQuote = { addNote(PdfNoteKind.QUOTE, sel) },
                     onNote = {
                         noteText = ""
@@ -672,84 +586,253 @@ fun PdfViewerScreen(
                     },
                 )
             }
-        }
-        }
+                    }
+                }
+            }
 
-        if (showNotesSheet) {
-            val readerAnnotations = container.annotations.list(bookId)
-            val readerBookmarks = container.bookmarks.list(bookId)
-            val items = buildList {
-                notes.forEach { note ->
-                    add(
-                        PdfSheetItem(
-                            id = note.id,
-                            page = note.page,
-                            chapter = 0,
-                            segment = 0,
-                            label = context.getString(R.string.pdf_page_number, note.page + 1),
-                            text = note.text,
-                            note = note.note,
-                            bookmark = note.kind == PdfNoteKind.BOOKMARK,
-                            pdf = true,
-                        ),
-                    )
-                }
-                readerAnnotations.forEach { annotation ->
-                    add(
-                        PdfSheetItem(
-                            id = annotation.id,
-                            page = -1,
-                            chapter = annotation.chapterIndex,
-                            segment = annotation.startSegment,
-                            label = context.getString(
-                                R.string.pdf_chapter_label,
-                                annotation.chapterIndex + 1,
+            // Шапка и подвал лежат поверх страниц: при скрытии страница
+            // остаётся на месте, как в читалке.
+            // Шапка и подвал уезжают за край экрана, а не исчезают мгновенно.
+            AnimatedVisibility(
+                visible = uiVisible,
+                modifier = Modifier.align(Alignment.TopCenter),
+                enter = slideInVertically(
+                    animationSpec = tween(220),
+                    initialOffsetY = { -it },
+                ),
+                exit = slideOutVertically(
+                    animationSpec = tween(220),
+                    targetOffsetY = { -it },
+                ),
+            ) {
+                Box(
+                    Modifier
+                        // Пустые места шапки не должны проваливаться в страницу.
+                        .pointerInput(Unit) { detectTapGestures { } },
+                ) {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = stringResource(R.string.pdf_original),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            if (renderer != null && scale > MIN_SCALE) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.pdf_zoom_percent,
+                                        (scale * 100).roundToInt(),
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.back),
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            zoomLocked = !zoomLocked
+                            scope.launch {
+                                snackbar.showSnackbar(
+                                    context.getString(
+                                        if (zoomLocked) {
+                                            R.string.pdf_zoom_locked_hint
+                                        } else {
+                                            R.string.pdf_zoom_unlocked_hint
+                                        },
+                                    ),
+                                )
+                            }
+                        },
+                    ) {
+                        Icon(
+                            if (zoomLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                            contentDescription = stringResource(
+                                if (zoomLocked) R.string.pdf_zoom_unlock
+                                else R.string.pdf_zoom_lock,
                             ),
-                            text = annotation.text,
-                            note = annotation.note,
-                            bookmark = false,
-                            pdf = false,
-                        ),
-                    )
+                            tint = if (zoomLocked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                LocalContentColor.current
+                            },
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
                 }
-                readerBookmarks.forEach { bookmark ->
-                    add(
-                        PdfSheetItem(
-                            id = bookmark.id,
-                            page = -1,
-                            chapter = bookmark.chapterIndex,
-                            segment = bookmark.segmentIndex,
-                            label = context.getString(
-                                R.string.pdf_chapter_label,
-                                bookmark.chapterIndex + 1,
-                            ),
-                            text = bookmark.label,
-                            note = "",
-                            bookmark = true,
-                            pdf = false,
-                        ),
+            }
+
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .then(if (uiVisible) Modifier else Modifier.navigationBarsPadding()),
+            ) {
+                SnackbarHost(snackbar)
+                val count = renderer?.pageCount ?: 0
+                AnimatedVisibility(
+                    visible = uiVisible && count > 1,
+                    enter = slideInVertically(
+                        animationSpec = tween(220),
+                        initialOffsetY = { it },
+                    ),
+                    exit = slideOutVertically(
+                        animationSpec = tween(220),
+                        targetOffsetY = { it },
+                    ),
+                ) {
+                    PdfFooter(
+                        page = currentPage.coerceIn(1, count),
+                        pageCount = count,
+                        onSeek = { fraction ->
+                            val index = ((count - 1) * fraction)
+                                .roundToInt()
+                                .coerceIn(0, count - 1)
+                            scope.launch { listState.scrollToItem(index) }
+                        },
+                        onQuotes = { showQuotes = true },
+                        onBookmarks = { showBookmarks = true },
                     )
                 }
             }
-            PdfNotesSheet(
-                items = items,
-                onJump = { item ->
-                    showNotesSheet = false
-                    if (item.pdf) {
-                        scope.launch { listState.scrollToItem(item.page.coerceAtLeast(0)) }
+        }
+    }
+
+        if (showQuotes) {
+            val pdfAnnotations = notes
+                .filter { it.kind != PdfNoteKind.BOOKMARK }
+                .map { note ->
+                    Annotation(
+                        id = note.id,
+                        kind = if (note.kind == PdfNoteKind.NOTE) {
+                            AnnotationKind.NOTE
+                        } else {
+                            AnnotationKind.QUOTE
+                        },
+                        chapterIndex = -1,
+                        startSegment = 0,
+                        startOffset = 0,
+                        endSegment = 0,
+                        endOffset = 0,
+                        text = note.text,
+                        note = note.note,
+                        createdAt = note.createdAt,
+                        page = note.page,
+                    )
+                }
+            // Тот же экран, что в читалке: в списке и пометки оригинала,
+            // и пометки текста книги.
+            Dialog(
+                onDismissRequest = { showQuotes = false },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false,
+                ),
+            ) {
+                DialogWindowEffects()
+                AnnotationsScreen(
+                    annotations = container.annotations.list(bookId) + pdfAnnotations,
+                    initialTab = AnnotationKind.QUOTE,
+                    percentOf = { annotation ->
+                        val count = renderer?.pageCount ?: 0
+                        if (annotation.page >= 0 && count > 0) {
+                            ((annotation.page + 1) * 100 / count).coerceIn(0, 100)
+                        } else {
+                            // Пометка текста: доля по номеру главы, как в библиотеке.
+                            val chapters = book?.chapterCount ?: 0
+                            if (chapters > 0) {
+                                ((annotation.chapterIndex + 1) * 100 / chapters)
+                                    .coerceIn(0, 100)
+                            } else {
+                                -1
+                            }
+                        }
+                    },
+                    onBack = { showQuotes = false },
+                    onOpen = { annotation ->
+                        showQuotes = false
+                        if (annotation.page >= 0) {
+                            scope.launch {
+                                listState.scrollToItem(annotation.page.coerceAtLeast(0))
+                            }
+                        } else {
+                            onOpenText(annotation.chapterIndex, annotation.startSegment)
+                        }
+                    },
+                    onDelete = { annotation ->
+                        if (annotation.page >= 0) {
+                            notes = notesStore.remove(bookId, annotation.id)
+                        } else {
+                            container.annotations.remove(bookId, annotation.id)
+                        }
+                    },
+                )
+            }
+        }
+
+        if (showBookmarks) {
+            val pdfBookmarks = notes
+                .filter { it.kind == PdfNoteKind.BOOKMARK }
+                .map { note ->
+                    Bookmark(
+                        id = note.id,
+                        chapterIndex = -1,
+                        segmentIndex = 0,
+                        label = note.text,
+                        createdAt = note.createdAt,
+                        page = note.page,
+                    )
+                }
+            val pageIndex = listState.firstVisibleItemIndex
+            val alreadyBookmarked = notes.any {
+                it.kind == PdfNoteKind.BOOKMARK && it.page == pageIndex
+            }
+            // Та же шторка, что в читалке: закладки текста и страниц вместе.
+            ReaderBookmarksSheet(
+                bookmarks = container.bookmarks.list(bookId) + pdfBookmarks,
+                alreadyBookmarked = alreadyBookmarked,
+                onAdd = {
+                    notes = notesStore.add(
+                        bookId,
+                        PdfNote(
+                            id = UUID.randomUUID().toString(),
+                            kind = PdfNoteKind.BOOKMARK,
+                            page = pageIndex,
+                            text = pageTexts[pageIndex]?.text?.take(80).orEmpty(),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                },
+                onOpen = { bookmark ->
+                    showBookmarks = false
+                    if (bookmark.chapterIndex >= 0) {
+                        onOpenText(bookmark.chapterIndex, bookmark.segmentIndex)
+                    } else if (bookmark.page >= 0) {
+                        scope.launch {
+                            listState.scrollToItem(bookmark.page.coerceAtLeast(0))
+                        }
+                    }
+                },
+                onDelete = { id ->
+                    if (pdfBookmarks.any { it.id == id }) {
+                        notes = notesStore.remove(bookId, id)
                     } else {
-                        onOpenText(item.chapter, item.segment)
+                        container.bookmarks.remove(bookId, id)
                     }
                 },
-                onDelete = { item ->
-                    when {
-                        item.pdf -> notes = notesStore.remove(bookId, item.id)
-                        item.bookmark -> container.bookmarks.remove(bookId, item.id)
-                        else -> container.annotations.remove(bookId, item.id)
-                    }
-                    showNotesSheet = false
-                },
-                onDismiss = { showNotesSheet = false },
+                onDismiss = { showBookmarks = false },
             )
         }
 
@@ -796,6 +879,8 @@ private fun PdfFooter(
     page: Int,
     pageCount: Int,
     onSeek: (Float) -> Unit,
+    onQuotes: () -> Unit,
+    onBookmarks: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
@@ -849,8 +934,9 @@ private fun PdfFooter(
                 },
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                val trackWidth = 6.dp.toPx()
-                val dotRadius = 6.dp.toPx()
+                // Как таймлайн главы в аудиоплеере: дорожка 3 dp и точка 14 dp.
+                val trackWidth = 3.dp.toPx()
+                val dotRadius = 7.dp.toPx()
                 val centerY = size.height / 2f
                 val startX = dotRadius
                 val endX = size.width - dotRadius
@@ -886,8 +972,36 @@ private fun PdfFooter(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(top = 10.dp, bottom = 14.dp),
+                .padding(top = 10.dp, bottom = 2.dp),
         )
+        // Слева цитаты и заметки, справа закладки — как в подвале читалки.
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 36.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onQuotes, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Filled.FormatQuote,
+                        contentDescription = stringResource(R.string.reader_annotations),
+                        modifier = Modifier.size(24.dp),
+                        tint = colors.onSurface,
+                    )
+                }
+                IconButton(onClick = onBookmarks, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Filled.BookmarkBorder,
+                        contentDescription = stringResource(R.string.bookmarks),
+                        modifier = Modifier.size(24.dp),
+                        tint = colors.onSurface,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -922,6 +1036,7 @@ private fun PdfPage(
         onText(withContext(Dispatchers.IO) { PdfTextLayer.page(context, file, index) })
     }
     val primary = MaterialTheme.colorScheme.primary
+    val markColor = ru.vtext.app.ui.reader.ReaderMarkColor
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -948,7 +1063,7 @@ private fun PdfPage(
             )
         }
         Canvas(Modifier.matchParentSize()) {
-            fun rects(list: List<RectF>, alpha: Float, underline: Boolean) {
+            fun rects(list: List<RectF>, color: Color, underline: Boolean) {
                 list.forEach { rect ->
                     val left = rect.left * size.width
                     val top = rect.top * size.height
@@ -956,7 +1071,7 @@ private fun PdfPage(
                     val bottom = rect.bottom * size.height
                     if (!underline) {
                         drawRect(
-                            color = primary.copy(alpha = alpha),
+                            color = color,
                             topLeft = Offset(left, top),
                             size = androidx.compose.ui.geometry.Size(
                                 (right - left).coerceAtLeast(0f),
@@ -965,7 +1080,7 @@ private fun PdfPage(
                         )
                     } else {
                         drawLine(
-                            color = primary,
+                            color = color,
                             start = Offset(left, bottom),
                             end = Offset(right, bottom),
                             strokeWidth = 2.dp.toPx(),
@@ -973,9 +1088,10 @@ private fun PdfPage(
                     }
                 }
             }
-            rects(quoteRects, 0.20f, underline = false)
-            rects(noteRects, 1f, underline = true)
-            rects(selectionRects, 0.32f, underline = false)
+            // Цитаты и заметки — одним голубым цветом, как в читалке.
+            rects(quoteRects, markColor, underline = false)
+            rects(noteRects, markColor, underline = true)
+            rects(selectionRects, primary.copy(alpha = 0.32f), underline = false)
         }
         if (text != null) {
             Box(
@@ -1039,113 +1155,6 @@ private fun PdfSelectionActions(
             }
             IconButton(onClick = onClose) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cancel))
-            }
-        }
-    }
-}
-
-/** Одна строка общего списка пометок: из оригинала или из текста. */
-private data class PdfSheetItem(
-    val id: String,
-    val page: Int,
-    val chapter: Int,
-    val segment: Int,
-    val label: String,
-    val text: String,
-    val note: String,
-    val bookmark: Boolean,
-    val pdf: Boolean,
-)
-
-/** Список цитат, заметок и закладок: общий для оригинала и текста. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PdfNotesSheet(
-    items: List<PdfSheetItem>,
-    onJump: (PdfSheetItem) -> Unit,
-    onDelete: (PdfSheetItem) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-            Text(
-                text = stringResource(R.string.reader_annotations),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                textAlign = TextAlign.Center,
-            )
-            if (items.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.pdf_notes_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    textAlign = TextAlign.Center,
-                )
-            } else {
-                LazyColumn(Modifier.fillMaxWidth()) {
-                    items(items, key = { it.id }) { item ->
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onJump(item) }
-                                .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                        ) {
-                            androidx.compose.foundation.layout.Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    if (item.bookmark) Icons.Filled.Bookmark
-                                    else Icons.Filled.FormatQuote,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = item.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(onClick = { onDelete(item) }) {
-                                    Icon(
-                                        Icons.Filled.Delete,
-                                        contentDescription = stringResource(R.string.delete),
-                                        modifier = Modifier.size(20.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            if (item.text.isNotBlank()) {
-                                Text(
-                                    text = item.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 3,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (item.note.isNotBlank()) {
-                                Text(
-                                    text = item.note,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 4,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
             }
         }
     }

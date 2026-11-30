@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -109,10 +110,19 @@ import ru.vtext.app.R
 import ru.vtext.app.VtextApp
 import ru.vtext.app.data.BookFlags
 import ru.vtext.app.data.BookStatus
+import ru.vtext.app.data.BookDownloads
+import ru.vtext.app.data.DownloadStatus
 import ru.vtext.app.data.YandexDiskLinks
+import ru.vtext.app.domain.model.AudioTrack
 import ru.vtext.app.domain.model.Book
 import ru.vtext.app.domain.model.BookKind
 import ru.vtext.app.domain.model.TextPreset
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
+import ru.vtext.app.ui.audio.MiniKind
+import ru.vtext.app.ui.audio.MiniPlayer
+import ru.vtext.app.ui.audio.toMiniPlayer
 import ru.vtext.app.ui.components.BookCover
 
 private val bookMimeTypes = arrayOf(
@@ -143,6 +153,7 @@ fun LibraryScreen(
     onOpenBook: (String) -> Unit,
     onOpenAudio: (String) -> Unit,
     onSettings: () -> Unit,
+    onContinueReading: (bookId: String, chapter: Int, segment: Int) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as VtextApp).container
@@ -157,9 +168,44 @@ fun LibraryScreen(
             annotations = container.annotations,
             pdfNotes = container.pdfNotes,
             cloudLibrary = container.cloudLibrary,
+            audioDownloads = container.audioDownloads,
+            readingStats = container.readingStats,
         ),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
+
+    // Мини-плеер: аудиокнига или озвучка текста — что запускали последним.
+    // ExoPlayer и TTS поднимаем только если их уже создали в этой сессии.
+    val audioMiniFlow = remember(container) {
+        container.audioPlaybackOrNull?.state?.map { it.toMiniPlayer() }?.distinctUntilChanged()
+    }
+    val textMiniFlow = remember(container) {
+        container.playbackOrNull?.state?.map { it.toMiniPlayer() }?.distinctUntilChanged()
+    }
+    val audioMini by (audioMiniFlow ?: emptyFlow())
+        .collectAsStateWithLifecycle(initialValue = null)
+    val textMini by (textMiniFlow ?: emptyFlow())
+        .collectAsStateWithLifecycle(initialValue = null)
+    val backSkipMs by container.audioPlayerSettings.backSkipMs.collectAsStateWithLifecycle()
+    val mini = when {
+        audioMini == null -> textMini
+        textMini == null -> audioMini
+        else -> {
+            val audioAt = container.audioPlayback?.lastActiveAt ?: 0L
+            val textAt = container.playback?.lastActiveAt ?: 0L
+            if (audioAt >= textAt) audioMini else textMini
+        }
+    }
+    val miniCover = mini?.let { current ->
+        current.coverPath ?: state.books.firstOrNull { it.id == current.bookId }?.coverPath
+    }
+    // Смахнули полосу — не показываем её снова, пока не сменят книгу
+    // или не возобновят воспроизведение.
+    var miniDismissed by remember { mutableStateOf(false) }
+    LaunchedEffect(mini?.bookId) { miniDismissed = false }
+    LaunchedEffect(mini?.isPlaying) {
+        if (mini?.isPlaying == true) miniDismissed = false
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refresh()
     }
@@ -271,6 +317,35 @@ fun LibraryScreen(
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            val current = mini
+            if (current != null && !state.selecting && !miniDismissed) {
+                MiniPlayer(
+                    state = current.copy(coverPath = miniCover),
+                    backSkipMs = backSkipMs,
+                    onOpen = {
+                        when (current.kind) {
+                            MiniKind.AUDIO -> onOpenAudio(current.bookId)
+                            MiniKind.TEXT -> onContinueReading(
+                                current.bookId,
+                                current.chapterIndex,
+                                current.segmentIndex,
+                            )
+                        }
+                    },
+                    onTogglePlay = { container.audioPlayback.togglePlay() },
+                    onRewind = { container.audioPlayback.seekBy(-backSkipMs.toLong()) },
+                    onDismiss = {
+                        miniDismissed = true
+                        // Смахивание — «закрыть»: останавливаем и убираем уведомление.
+                        when (current.kind) {
+                            MiniKind.AUDIO -> container.audioPlayback.close()
+                            MiniKind.TEXT -> container.playback.stop()
+                        }
+                    },
+                )
+            }
+        },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (state.books.isNotEmpty()) {
@@ -333,6 +408,7 @@ fun LibraryScreen(
                         positions = state.positions,
                         flags = state.flags,
                         selected = state.selected.takeIf { state.selecting },
+                        stats = state.stats,
                         preparing = state.preparing,
                         imports = state.imports,
                         cloudImports = cloudImports
@@ -597,9 +673,22 @@ fun LibraryScreen(
 
     actionBook?.let { book ->
         val flags = state.flagsOf(book)
+        // Дорожки нужны только облачным аудиокнигам: по ним считаем размер
+        // и понимаем, что уже скачано.
+        var actionTracks by remember(book.id) { mutableStateOf<List<AudioTrack>?>(null) }
+        LaunchedEffect(book.id) {
+            if (book.kind == BookKind.AUDIO && book.audioPublicKey != null) {
+                actionTracks = viewModel.audioTracks(book.id)
+            }
+        }
+        // Подписка только пока шторка открыта: прогресс загрузки не дёргает список.
+        val downloadStates by container.audioDownloads.states.collectAsStateWithLifecycle()
+        val bookDownloads = downloadStates[book.id] ?: BookDownloads()
         BookActionsSheet(
             book = book,
             flags = flags,
+            downloads = bookDownloads,
+            tracks = actionTracks,
             onDismiss = { actionBook = null },
             onSelect = {
                 actionBook = null
@@ -609,10 +698,6 @@ fun LibraryScreen(
                 actionBook = null
                 viewModel.toggleFavorite(book)
             },
-            onWant = {
-                actionBook = null
-                viewModel.toggleStatus(book, BookStatus.WANT)
-            },
             onRead = {
                 actionBook = null
                 viewModel.toggleStatus(book, BookStatus.READ)
@@ -620,6 +705,15 @@ fun LibraryScreen(
             onShare = {
                 actionBook = null
                 shareBooks(context, listOf(book))
+            },
+            onDownload = {
+                viewModel.downloadAudio(book.id)
+            },
+            onCancelDownload = {
+                viewModel.cancelAudioDownload(book.id)
+            },
+            onRemoveDownload = {
+                viewModel.removeAudioDownloads(book.id)
             },
             onEdit = {
                 actionBook = null
@@ -730,12 +824,16 @@ private fun SelectionTopBar(
 private fun BookActionsSheet(
     book: Book,
     flags: BookFlags,
+    downloads: BookDownloads,
+    tracks: List<AudioTrack>?,
     onDismiss: () -> Unit,
     onSelect: () -> Unit,
     onFavorite: () -> Unit,
-    onWant: () -> Unit,
     onRead: () -> Unit,
     onShare: () -> Unit,
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onRemoveDownload: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -777,18 +875,6 @@ private fun BookActionsSheet(
                 onClick = onFavorite,
             )
             ActionRow(
-                icon = if (flags.status == BookStatus.WANT) {
-                    Icons.Default.Bookmark
-                } else {
-                    Icons.Default.BookmarkBorder
-                },
-                title = stringResource(
-                    if (flags.status == BookStatus.WANT) R.string.book_action_unwant
-                    else R.string.book_action_want,
-                ),
-                onClick = onWant,
-            )
-            ActionRow(
                 icon = if (flags.status == BookStatus.READ) {
                     Icons.Default.CheckCircle
                 } else {
@@ -800,6 +886,60 @@ private fun BookActionsSheet(
                 ),
                 onClick = onRead,
             )
+            if (book.kind == BookKind.AUDIO && book.audioPublicKey != null) {
+                // Скачивание с нашей облачной библиотеки: показываем состояние
+                // книги в целом, по главам — в «Содержании» плеера.
+                val totalBytes = tracks?.sumOf { it.sizeBytes } ?: 0L
+                val downloadedBytes = tracks
+                    ?.filter { it.path in downloads.done }
+                    ?.sumOf { it.sizeBytes } ?: 0L
+                val allDone = tracks != null && tracks.isNotEmpty() &&
+                    tracks.all { it.path in downloads.done }
+                val activeBytes = downloads.running.values.sumOf { it.bytes }
+                val fraction = if (totalBytes > 0L) {
+                    ((downloadedBytes + activeBytes).toFloat() / totalBytes).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                when {
+                    downloads.downloading -> ActionRow(
+                        icon = Icons.Default.Close,
+                        title = stringResource(R.string.download_cancel),
+                        subtitle = stringResource(
+                            R.string.download_progress,
+                            (fraction * 100).toInt(),
+                        ),
+                        onClick = onCancelDownload,
+                    )
+                    allDone -> ActionRow(
+                        icon = Icons.Default.Delete,
+                        title = stringResource(R.string.download_remove),
+                        subtitle = formatBytes(downloadedBytes),
+                        onClick = onRemoveDownload,
+                    )
+                    else -> ActionRow(
+                        icon = Icons.Default.Download,
+                        title = stringResource(R.string.download_book),
+                        subtitle = when {
+                            downloads.failed -> stringResource(
+                                R.string.download_failed_count,
+                                downloads.active.values.count {
+                                    it.status == DownloadStatus.FAILED
+                                },
+                            )
+                            tracks != null && downloadedBytes > 0L -> stringResource(
+                                R.string.download_partial,
+                                tracks.count { it.path in downloads.done },
+                                tracks.size,
+                                formatBytes((totalBytes - downloadedBytes).coerceAtLeast(0L))
+                                    .orEmpty(),
+                            )
+                            else -> tracks?.let { formatBytes(totalBytes) }
+                        },
+                        onClick = onDownload,
+                    )
+                }
+            }
             ActionRow(
                 icon = Icons.Default.Share,
                 title = stringResource(R.string.book_action_share),
@@ -830,6 +970,7 @@ private fun ActionRow(
     title: String,
     onClick: () -> Unit,
     danger: Boolean = false,
+    subtitle: String? = null,
 ) {
     val color = if (danger) {
         MaterialTheme.colorScheme.error
@@ -845,8 +986,25 @@ private fun ActionRow(
     ) {
         Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(18.dp))
-        Text(text = title, style = MaterialTheme.typography.bodyLarge, color = color)
+        Column(Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge, color = color)
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
+}
+
+/** Размер скачанных файлов: «726 МБ», «1,2 ГБ». */
+private fun formatBytes(bytes: Long): String? = when {
+    bytes <= 0L -> null
+    bytes >= 1_073_741_824L -> "%.1f ГБ".format(bytes / 1_073_741_824.0)
+    bytes >= 1_048_576L -> "%.0f МБ".format(bytes / 1_048_576.0)
+    else -> "%.0f КБ".format(bytes / 1024.0)
 }
 
 /** Правка названия и автора книги. */
@@ -976,8 +1134,8 @@ private fun LibraryToolbar(
         Spacer(Modifier.width(8.dp))
         SortButton(sort = sort, onSortChange = onSortChange)
     }
-    // Полки под поиском: 2×2, чтобы все четыре фильтра были видны целиком.
-    // Сжимаем вертикальные отступы: чипы 32 dp, а не 48 dp по умолчанию.
+    // Полки под поиском: один ряд. Сжимаем вертикальные отступы:
+    // чипы 32 dp, а не 48 dp по умолчанию.
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 36.dp) {
         Column(
             modifier = Modifier
@@ -996,14 +1154,6 @@ private fun LibraryToolbar(
                     selected = filter == LibraryFilter.FAVORITE,
                     onClick = { onFilterChange(LibraryFilter.FAVORITE) },
                     label = { Text(filterLabel(LibraryFilter.FAVORITE)) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = filter == LibraryFilter.WANT,
-                    onClick = { onFilterChange(LibraryFilter.WANT) },
-                    label = { Text(filterLabel(LibraryFilter.WANT)) },
                     modifier = Modifier.weight(1f),
                 )
                 FilterChip(
@@ -1071,7 +1221,6 @@ private fun sortLabel(sort: LibrarySort): String = when (sort) {
 private fun filterLabel(filter: LibraryFilter): String = when (filter) {
     LibraryFilter.ALL -> stringResource(R.string.library_filter_all)
     LibraryFilter.FAVORITE -> stringResource(R.string.library_filter_favorite)
-    LibraryFilter.WANT -> stringResource(R.string.library_filter_want)
     LibraryFilter.READ -> stringResource(R.string.library_filter_read)
 }
 
@@ -1082,6 +1231,7 @@ private fun BookList(
     positions: Map<String, ReadingPosition>,
     flags: Map<String, BookFlags>,
     selected: Set<String>?,
+    stats: LibraryStats? = null,
     preparing: Map<String, Int> = emptyMap(),
     imports: List<ImportTask> = emptyList(),
     cloudImports: List<ImportTask> = emptyList(),
@@ -1096,6 +1246,9 @@ private fun BookList(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        if (stats != null && selected == null) {
+            item(key = "reading-stats") { StatsCard(stats) }
+        }
         items(imports, key = { "import-${it.key}" }) { task ->
             SkeletonBookRow(kind = task.kind, progress = task.progress)
         }
@@ -1267,8 +1420,58 @@ private fun BookRow(
 @Composable
 private fun BookStatus.label(): String? = when (this) {
     BookStatus.NONE -> null
-    BookStatus.WANT -> stringResource(R.string.library_filter_want)
     BookStatus.READ -> stringResource(R.string.library_filter_read)
+}
+
+@Composable
+private fun StatsCard(stats: LibraryStats) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            StatCell(
+                caption = stringResource(R.string.stats_today),
+                value = stringResource(R.string.stats_minutes, stats.minutesToday),
+                modifier = Modifier.weight(1f),
+            )
+            StatCell(
+                caption = stringResource(R.string.stats_month),
+                value = stringResource(R.string.stats_days, stats.daysThisMonth),
+                modifier = Modifier.weight(1f),
+            )
+            StatCell(
+                caption = stringResource(R.string.stats_streak),
+                value = stringResource(R.string.stats_days, stats.streak),
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatCell(caption: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(
+            text = caption,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable
@@ -1563,7 +1766,6 @@ private fun NoResults(query: String, filter: LibraryFilter, onReset: () -> Unit)
 private fun filterEmptyTitle(filter: LibraryFilter): Int = when (filter) {
     LibraryFilter.ALL -> R.string.no_results_title
     LibraryFilter.FAVORITE -> R.string.empty_filter_favorite
-    LibraryFilter.WANT -> R.string.empty_filter_want
     LibraryFilter.READ -> R.string.empty_filter_read
 }
 

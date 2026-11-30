@@ -32,9 +32,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -44,6 +47,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -82,6 +86,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,7 +95,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import ru.vtext.app.R
 import ru.vtext.app.data.AudioBookmarkStore
+import ru.vtext.app.data.BookDownloads
+import ru.vtext.app.data.DownloadStatus
+import ru.vtext.app.data.TrackDownload
 import ru.vtext.app.player.audio.AudioPlayerState
 import ru.vtext.app.player.audio.SpeedPolicy
 import ru.vtext.app.ui.components.SpeedSheet
@@ -139,6 +148,24 @@ fun AudioPlayerScreen(
     var showSleep by remember { mutableStateOf(false) }
     var showBookmarks by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var showRemoveDownloads by remember { mutableStateOf(false) }
+
+    // Скачивание с облачной библиотеки: состояние берём из менеджера загрузок.
+    val downloadStates by viewModel.downloadStates.collectAsStateWithLifecycle()
+    val bookDownloads = downloadStates[state.bookId] ?: BookDownloads()
+    val downloadedBytes = state.tracks
+        .filter { it.path in bookDownloads.done }
+        .sumOf { it.sizeBytes }
+    val activeBytes = bookDownloads.running.values.sumOf { it.bytes }
+    val totalBytes = state.tracks.sumOf { it.sizeBytes }
+    val downloadFraction = if (totalBytes > 0L) {
+        ((downloadedBytes + activeBytes).toFloat() / totalBytes).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val downloading = bookDownloads.downloading
+    val allDownloaded = state.tracks.isNotEmpty() &&
+        state.tracks.all { it.path in bookDownloads.done }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -155,12 +182,27 @@ fun AudioPlayerScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Назад",
+                            Icons.Default.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.collapse),
                         )
                     }
                 },
                 actions = {
+                    if (state.audioPublicKey != null) {
+                        DownloadAction(
+                            downloaded = allDownloaded,
+                            downloading = downloading,
+                            fraction = downloadFraction,
+                            enabled = state.tracks.isNotEmpty(),
+                            onClick = {
+                                when {
+                                    downloading -> viewModel.cancelDownloads()
+                                    allDownloaded -> showRemoveDownloads = true
+                                    else -> viewModel.downloadBook()
+                                }
+                            },
+                        )
+                    }
                     IconButton(onClick = { showBookmarks = true }) {
                         Icon(Icons.Default.BookmarkBorder, contentDescription = "Закладки")
                     }
@@ -329,10 +371,14 @@ fun AudioPlayerScreen(
     if (showChapters) {
         ChaptersSheet(
             state = state,
+            downloads = bookDownloads,
             onSelect = {
                 viewModel.selectChapter(it)
                 showChapters = false
             },
+            onDownload = { index -> viewModel.downloadTrack(index) },
+            onCancelDownload = { index -> viewModel.cancelDownload(index) },
+            onRemoveDownload = { index -> viewModel.removeDownload(index) },
             onDismiss = { showChapters = false },
         )
     }
@@ -359,6 +405,101 @@ fun AudioPlayerScreen(
             onRemove = viewModel::removeBookmark,
             onDismiss = { showBookmarks = false },
         )
+    }
+    if (showRemoveDownloads) {
+        val size = state.tracks
+            .filter { it.path in bookDownloads.done }
+            .sumOf { it.sizeBytes }
+        AlertDialog(
+            onDismissRequest = { showRemoveDownloads = false },
+            title = { Text("Удалить скачанное?") },
+            text = {
+                val sizeText = if (size > 0L) " (${formatTrackSize(size)})" else ""
+                Text(
+                    "Файлы книги$sizeText будут удалены с устройства. " +
+                        "Онлайн-прослушивание останется доступным.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRemoveDownloads = false
+                    viewModel.removeDownloads()
+                }) {
+                    Text("Удалить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveDownloads = false }) { Text("Отмена") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun DownloadAction(
+    downloaded: Boolean,
+    downloading: Boolean,
+    fraction: Float,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick, enabled = enabled) {
+        when {
+            downloading -> CircularProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            downloaded -> Icon(
+                Icons.Default.DownloadDone,
+                contentDescription = "Скачано, удалить с устройства",
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            else -> Icon(
+                Icons.Default.Download,
+                contentDescription = "Скачать книгу",
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackDownloadAction(
+    download: TrackDownload?,
+    downloaded: Boolean,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+        when {
+            download?.status == DownloadStatus.FAILED -> IconButton(onClick = onDownload) {
+                Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = "Повторить скачивание",
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+            download != null -> IconButton(onClick = onCancel) {
+                CircularProgressIndicator(
+                    progress = { download.fraction },
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            downloaded -> IconButton(onClick = onRemove) {
+                Icon(
+                    Icons.Default.DownloadDone,
+                    contentDescription = "Скачано, удалить с устройства",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+            else -> IconButton(onClick = onDownload) {
+                Icon(Icons.Default.Download, contentDescription = "Скачать главу")
+            }
+        }
     }
 }
 
@@ -517,7 +658,11 @@ private fun Transport(
 @Composable
 private fun ChaptersSheet(
     state: AudioPlayerState,
+    downloads: BookDownloads,
     onSelect: (Int) -> Unit,
+    onDownload: (Int) -> Unit,
+    onCancelDownload: (Int) -> Unit,
+    onRemoveDownload: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -541,6 +686,8 @@ private fun ChaptersSheet(
             ) {
                 itemsIndexed(state.tracks) { index, track ->
                     val active = index == state.chapterIndex
+                    val download = downloads.active[track.path]
+                    val downloaded = track.path in downloads.done
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -589,14 +736,47 @@ private fun ChaptersSheet(
                                     if (isNotEmpty()) append(" · ")
                                     append(formatTrackSize(track.sizeBytes))
                                 }
+                                when {
+                                    download?.status == DownloadStatus.FAILED -> {
+                                        if (isNotEmpty()) append(" · ")
+                                        append("не скачалось")
+                                    }
+                                    download != null -> {
+                                        if (isNotEmpty()) append(" · ")
+                                        append(
+                                            if (download.status == DownloadStatus.QUEUED) {
+                                                "в очереди"
+                                            } else {
+                                                "скачивание ${(download.fraction * 100).toInt()}%"
+                                            },
+                                        )
+                                    }
+                                    downloaded -> {
+                                        if (isNotEmpty()) append(" · ")
+                                        append("скачано")
+                                    }
+                                }
                             }
                             if (details.isNotEmpty()) {
                                 Text(
                                     text = details,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (download?.status == DownloadStatus.FAILED) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                             }
+                        }
+                        if (track.remote) {
+                            TrackDownloadAction(
+                                download = download,
+                                downloaded = downloaded,
+                                onDownload = { onDownload(index) },
+                                onCancel = { onCancelDownload(index) },
+                                onRemove = { onRemoveDownload(index) },
+                            )
                         }
                     }
                 }

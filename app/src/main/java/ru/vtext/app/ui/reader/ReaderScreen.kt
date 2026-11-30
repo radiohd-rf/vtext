@@ -35,9 +35,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import ru.vtext.app.data.ReaderOrientation
+import ru.vtext.app.data.ReaderTapZones
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,13 +67,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,6 +101,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -108,6 +120,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -121,6 +136,7 @@ import kotlin.math.abs
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -166,6 +182,8 @@ fun ReaderScreen(
     onOpenPdf: (page: Int) -> Unit,
     jumpTo: Pair<Int, Int>? = null,
     onJumpConsumed: () -> Unit = {},
+    startChapter: Int = -1,
+    startSegment: Int = -1,
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as VtextApp).container
@@ -178,6 +196,8 @@ fun ReaderScreen(
             bookmarks = container.bookmarks,
             settings = container.readerSettings,
             annotationStore = container.annotations,
+            startChapter = startChapter,
+            startSegment = startSegment,
         ),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -192,6 +212,9 @@ fun ReaderScreen(
     var showToc by remember { mutableStateOf(false) }
     var showBookmarks by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
+    // Поиск по книге: полноэкранный слой поверх текста.
+    var showSearch by remember { mutableStateOf(false) }
     // Выделение текста, лист «Цитаты и заметки» и редактор новой заметки.
     var selection by remember { mutableStateOf<ReaderSelection?>(null) }
     var showAnnotations by remember { mutableStateOf(false) }
@@ -211,6 +234,8 @@ fun ReaderScreen(
     var uiVisible by rememberSaveable { mutableStateOf(true) }
     // Высота подвала: панель примечания всегда должна быть выше него.
     var footerHeightPx by remember { mutableStateOf(0) }
+    // Высота шапки: свайп яркости работает только между шапкой и подвалом.
+    var headerHeightPx by remember { mutableStateOf(0) }
     // Постраничный режим: страницы текущей главы и индекс видимой.
     val measurer = rememberTextMeasurer()
     var pages by remember { mutableStateOf<List<ReaderPage>>(emptyList()) }
@@ -226,7 +251,6 @@ fun ReaderScreen(
     var boundaryNext by remember { mutableStateOf<ReaderPage?>(null) }
     /** Пока новая глава не собрана, показываем уже готовую страницу с границы. */
     var holdPage by remember { mutableStateOf<ReaderPage?>(null) }
-    var paginatedHeight by remember { mutableStateOf(0) }
     // Якорь страницы: абзац и смещение в нём, чтобы при пересборке не терять место.
     var anchorChapter by remember { mutableStateOf(-1) }
     var anchorSegment by remember { mutableStateOf(-1) }
@@ -269,6 +293,84 @@ fun ReaderScreen(
                 val attrs = window.attributes
                 attrs.screenBrightness = previous
                 window.attributes = attrs
+            }
+        }
+    }
+
+    // Ориентация экрана чтения: как в системе / портрет / ландшафт.
+    DisposableEffect(style.orientation) {
+        val activity = context.findActivity()
+        val previous = activity?.requestedOrientation
+        if (activity != null) {
+            activity.requestedOrientation = when (style.orientation) {
+                ReaderOrientation.SYSTEM ->
+                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                ReaderOrientation.PORTRAIT ->
+                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                ReaderOrientation.LANDSCAPE ->
+                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+        }
+        onDispose {
+            if (activity != null && previous != null) {
+                activity.requestedOrientation = previous
+            }
+        }
+    }
+
+    // Системная навигация: можно спрятать, чтобы полоса не отъедала текст.
+    DisposableEffect(style.systemNavVisible) {
+        val window = context.findActivity()?.window
+        if (window != null) {
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                if (style.systemNavVisible) {
+                    show(WindowInsetsCompat.Type.navigationBars())
+                } else {
+                    hide(WindowInsetsCompat.Type.navigationBars())
+                }
+            }
+        }
+        onDispose {
+            if (window != null) {
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.navigationBars())
+            }
+        }
+    }
+
+    // Строка состояния сворачивается вместе с шапкой. Через
+    // WindowInsetsController.hide() она исчезает мгновенно и контент прыгает,
+    // а системный флаг FLAG_FULLSCREEN убирает её плавным движением — тем же,
+    // что и панели. Флаг помечен устаревшим, но другого способа анимировать
+    // системную строку нет (WindowInsetsAnimationController требует ручной
+    // покадровой анимации и поддерживается не всеми прошивками).
+    LaunchedEffect(uiVisible) {
+        val window = context.findActivity()?.window ?: return@LaunchedEffect
+        val params = android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN
+        if (uiVisible) window.clearFlags(params) else window.addFlags(params)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            context.findActivity()?.window
+                ?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
+    }
+
+    // Кнопки громкости листают страницы, пока читалка на экране.
+    DisposableEffect(style.volumeKeys) {
+        container.readerPageTurnEnabled = style.volumeKeys
+        onDispose { container.readerPageTurnEnabled = false }
+    }
+
+    // Статистика чтения: пока экран на переднем плане, копим время по 10 секунд.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(10_000)
+            if (lifecycleOwner.lifecycle.currentState
+                    .isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            ) {
+                container.readingStats.addSeconds(10)
             }
         }
     }
@@ -389,10 +491,11 @@ fun ReaderScreen(
                     pagesChapter = -1
                     return@LaunchedEffect
                 }
-                // Пока двигают ползунок шрифта, страницы не пересобираем на каждый
-                // шаг; смена высоты области (интерфейс, поворот) и перемотка — сразу.
-                val heightChanged = paginatedHeight != contentHeightPx ||
-                    paginatedGeneration != pagingGeneration
+                // Пауза перед вёрсткой гасит серии быстрых изменений: ползунок
+                // шрифта, анимация клавиатуры при входе в книгу и поворот.
+                // Без неё глава пересобирается на каждом кадре анимации IME —
+                // переход «поиск в библиотеке → книга» фризил.
+                delay(PAGINATION_DEBOUNCE_MS)
                 if (anchorChapter != state.chapterIndex) {
                     anchorChapter = state.chapterIndex
                     anchorSegment = state.segmentIndex
@@ -400,10 +503,7 @@ fun ReaderScreen(
                 }
                 if (pagesChapter != state.chapterIndex) {
                     pages = emptyList()
-                } else if (!heightChanged && pages.isNotEmpty()) {
-                    delay(120)
                 }
-                paginatedHeight = contentHeightPx
                 paginatedGeneration = pagingGeneration
                 // Страницы собираются от текущего места, поэтому верхняя строка
                 // остаётся на месте при смене шрифта или повороте.
@@ -566,6 +666,11 @@ fun ReaderScreen(
                     if (direction > 0) commitNextPage() else commitPrevPage()
                     pageOffsetX = 0f
                 }
+            }
+
+            // Кнопки громкости листают той же анимацией, что и тап по краю.
+            LaunchedEffect(Unit) {
+                container.readerPageTurn.collect { direction -> turnPage(direction) }
             }
 
             /** Отпускание пальца: доводим страницу или возвращаем на место. */
@@ -776,9 +881,23 @@ fun ReaderScreen(
                             }
                             if (!dragging) {
                                 val width = size.width.toFloat()
+                                // Зоны из настроек: какие края листают и не поменяны ли они.
+                                val leftIsNext = style.invertZones
+                                val leftZone = when (style.tapZones) {
+                                    ReaderTapZones.BOTH, ReaderTapZones.LEFT_ONLY -> true
+                                    ReaderTapZones.RIGHT_ONLY -> false
+                                }
+                                val rightZone = when (style.tapZones) {
+                                    ReaderTapZones.BOTH, ReaderTapZones.RIGHT_ONLY -> true
+                                    ReaderTapZones.LEFT_ONLY -> false
+                                }
                                 when {
-                                    upX < width * 0.3f -> turnPage(-1)
-                                    upX > width * 0.7f -> turnPage(1)
+                                    upX < width * 0.3f -> {
+                                        if (leftZone) turnPage(if (leftIsNext) 1 else -1)
+                                    }
+                                    upX > width * 0.7f -> {
+                                        if (rightZone) turnPage(if (leftIsNext) -1 else 1)
+                                    }
                                     else -> uiVisible = !uiVisible
                                 }
                             } else {
@@ -1003,14 +1122,27 @@ fun ReaderScreen(
                 )
             }
 
-            if (uiVisible) {
+            // Шапка и подвал не исчезают, а уезжают за край экрана: видно,
+            // что интерфейс свернулся, а не пропал.
+            AnimatedVisibility(
+                visible = uiVisible,
+                modifier = Modifier.align(Alignment.TopCenter),
+                enter = slideInVertically(
+                    animationSpec = tween(220),
+                    initialOffsetY = { -it },
+                ),
+                exit = slideOutVertically(
+                    animationSpec = tween(220),
+                    targetOffsetY = { -it },
+                ),
+            ) {
                 Column(
                     Modifier
-                        .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .background(colors.background)
                         // Пустое место шапки не должно скрывать интерфейс.
-                        .pointerInput(Unit) { detectTapGestures { } },
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .onSizeChanged { headerHeightPx = it.height },
                 ) {
                     TopAppBar(
                         title = {
@@ -1024,12 +1156,20 @@ fun ReaderScreen(
                         navigationIcon = {
                             IconButton(onClick = onBack) {
                                 Icon(
-                                    Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = stringResource(R.string.back),
+                                    Icons.Default.KeyboardArrowDown,
+                                    contentDescription = stringResource(R.string.collapse),
                                 )
                             }
                         },
                         actions = {
+                            if (state.items.isNotEmpty()) {
+                                IconButton(onClick = { showSearch = true }) {
+                                    Icon(
+                                        Icons.Filled.Search,
+                                        contentDescription = stringResource(R.string.reader_search),
+                                    )
+                                }
+                            }
                             if (state.book?.format == ru.vtext.app.domain.model.BookFormat.PDF &&
                                 state.hasPdfSource
                             ) {
@@ -1057,10 +1197,26 @@ fun ReaderScreen(
                 }
             }
 
-            if (uiVisible) {
+            AnimatedVisibility(
+                visible = uiVisible,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically(
+                    animationSpec = tween(220),
+                    initialOffsetY = { it },
+                ),
+                exit = slideOutVertically(
+                    animationSpec = tween(220),
+                    targetOffsetY = { it },
+                ),
+            ) {
                 ReaderFooter(
                     chapterTitle = state.chapterTitle,
                     percent = percent,
+                    pageLabel = if (style.pageNumbers && !style.scrollMode && pages.isNotEmpty()) {
+                        stringResource(R.string.reader_page_of, pageIndex + 1, pages.size)
+                    } else {
+                        null
+                    },
                     pagesLeft = if (!style.scrollMode && pages.isNotEmpty()) {
                         pages.lastIndex - pageIndex
                     } else {
@@ -1086,8 +1242,39 @@ fun ReaderScreen(
                         onOpenPdf(page)
                     },
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
                         .onSizeChanged { footerHeightPx = it.height },
+                )
+            }
+
+            // Яркость свайпом по левому краю — только когда она не системная.
+            // Полоса живёт между шапкой и подвалом: тогда полного хода хватает
+            // на весь диапазон 0…100 %, и панели её не перекрывают.
+            val brightnessProgress = remember { mutableStateOf<Float?>(null) }
+            if (style.brightnessGesture && !style.followSystemBrightness) {
+                val edgeTop = if (uiVisible) {
+                    with(density) { headerHeightPx.toDp() }
+                } else {
+                    0.dp
+                }
+                val edgeBottom = if (uiVisible) {
+                    with(density) { footerHeightPx.toDp() }
+                } else {
+                    0.dp
+                }
+                BrightnessEdge(
+                    brightness = style.brightness,
+                    onChange = { value -> viewModel.setStyle(style.copy(brightness = value)) },
+                    progress = brightnessProgress,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .padding(top = edgeTop, bottom = edgeBottom),
+                )
+                BrightnessIndicator(
+                    progress = brightnessProgress,
+                    textColor = colors.text,
+                    plateColor = colors.background,
+                    modifier = Modifier.align(Alignment.Center),
                 )
             }
 
@@ -1183,8 +1370,48 @@ fun ReaderScreen(
             ReaderSettingsSheet(
                 style = style,
                 onChange = viewModel::setStyle,
+                onAdvanced = {
+                    showSettings = false
+                    showAdvanced = true
+                },
                 onDismiss = { showSettings = false },
             )
+        }
+
+        if (showAdvanced) {
+            ReaderAdvancedSheet(
+                style = style,
+                onChange = viewModel::setStyle,
+                onDismiss = { showAdvanced = false },
+            )
+        }
+
+        if (showSearch) {
+            // Поиск — в отдельном окне, как редактор заметки: клавиатура меняет
+            // высоту только диалога, поэтому страницы читалки не пересобираются
+            // на каждый кадр анимации IME (иначе всё фризит).
+            Dialog(
+                onDismissRequest = { showSearch = false },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false,
+                ),
+            ) {
+                DialogWindowEffects()
+                ReaderSearchOverlay(
+                    items = state.items,
+                    chapters = state.book?.chapters?.map { it.title }.orEmpty(),
+                    colors = colors,
+                    onClose = { showSearch = false },
+                    onOpen = { hit ->
+                        showSearch = false
+                        // Найденная строка стоит первой на странице — прячем панели,
+                        // чтобы шапка её не закрывала.
+                        uiVisible = false
+                        goToPlace(hit.chapterIndex, hit.segmentIndex, 0)
+                    },
+                )
+            }
         }
 
         if (showAnnotations) {
@@ -1209,30 +1436,65 @@ fun ReaderScreen(
                         page = note.page,
                     )
                 }
-            AnnotationsScreen(
-                annotations = state.annotations + pdfAnnotations,
-                initialTab = annotationsTab,
-                onBack = { showAnnotations = false },
-                onOpen = { annotation ->
-                    showAnnotations = false
-                    if (annotation.page >= 0) {
-                        onOpenPdf(annotation.page)
-                    } else {
-                        goToPlace(
-                            annotation.chapterIndex,
-                            annotation.startSegment,
-                            annotation.startOffset,
-                        )
-                    }
-                },
-                onDelete = { annotation ->
-                    if (annotation.page >= 0) {
-                        pdfNotes = container.pdfNotes.remove(bookId, annotation.id)
-                    } else {
-                        viewModel.removeAnnotation(annotation.id)
-                    }
-                },
-            )
+            // Блокнот — в отдельном окне: в нём есть поиск, а клавиатура
+            // не должна менять высоту окна читалки (иначе страницы
+            // пересобираются на каждом кадре анимации IME и всё фризит).
+            Dialog(
+                onDismissRequest = { showAnnotations = false },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false,
+                ),
+            ) {
+                DialogWindowEffects()
+                AnnotationsScreen(
+                    annotations = state.annotations + pdfAnnotations,
+                    initialTab = annotationsTab,
+                    percentOf = { annotation ->
+                        when {
+                            // Пометка оригинала: доля по странице — как в просмотрщике PDF.
+                            annotation.page >= 0 -> {
+                                val pages = state.book?.chapters
+                                    ?.maxOfOrNull { it.page }
+                                    ?.plus(1) ?: 0
+                                if (pages > 0) {
+                                    ((annotation.page + 1) * 100 / pages).coerceIn(0, 100)
+                                } else {
+                                    -1
+                                }
+                            }
+                            state.items.isEmpty() -> -1
+                            else -> {
+                                val index = viewModel.itemIndexFor(
+                                    annotation.chapterIndex,
+                                    annotation.startSegment,
+                                )
+                                (index * 100 / state.items.size).coerceIn(0, 100)
+                            }
+                        }
+                    },
+                    onBack = { showAnnotations = false },
+                    onOpen = { annotation ->
+                        showAnnotations = false
+                        if (annotation.page >= 0) {
+                            onOpenPdf(annotation.page)
+                        } else {
+                            goToPlace(
+                                annotation.chapterIndex,
+                                annotation.startSegment,
+                                annotation.startOffset,
+                            )
+                        }
+                    },
+                    onDelete = { annotation ->
+                        if (annotation.page >= 0) {
+                            pdfNotes = container.pdfNotes.remove(bookId, annotation.id)
+                        } else {
+                            viewModel.removeAnnotation(annotation.id)
+                        }
+                    },
+                )
+            }
         }
 
         noteDraft?.let { draft ->
@@ -1245,6 +1507,7 @@ fun ReaderScreen(
                     decorFitsSystemWindows = false,
                 ),
             ) {
+                DialogWindowEffects()
                 NoteEditorScreen(
                     quoted = draft.quoted,
                     text = draft.text,
@@ -1302,15 +1565,30 @@ private data class ReaderPageBlock(
 
 private data class ReaderPage(val blocks: List<ReaderPageBlock>)
 
-/** Страница, на которой начинается позиция (абзац + смещение). */
+/** Страница, на которой находится позиция (абзац + смещение). */
 private fun pageIndexFor(pages: List<ReaderPage>, segment: Int, offset: Int): Int {
-    var best = -1
+    // Ищем блок, в который попадает смещение: у блока свой charOffset внутри
+    // абзаца, поэтому длинный абзац, разрезанный границей страницы, не уводит
+    // на следующую страницу.
+    pages.forEachIndexed { index, page ->
+        page.blocks.forEach { block ->
+            if (block.segmentIndex == segment &&
+                offset >= block.charOffset &&
+                offset < block.charOffset + block.text.length
+            ) {
+                return index
+            }
+        }
+    }
+    // Смещение не попало ни в один блок (пустой абзац, граница): берём
+    // последнюю страницу, которая начинается не позже нужного абзаца.
+    var best = 0
     pages.forEachIndexed { index, page ->
         val first = page.blocks.firstOrNull() ?: return@forEachIndexed
         val seg = first.segmentIndex ?: -1
-        if (seg < segment || (seg == segment && first.charOffset <= offset)) best = index
+        if (seg <= segment) best = index
     }
-    return best.coerceAtLeast(0)
+    return best
 }
 
 /**
@@ -1587,7 +1865,6 @@ private fun ReaderPageContent(
                         notes = block.notes,
                         color = colors.accent,
                         quotes = emptyList(),
-                        noteMarks = notesMark,
                         selected = null,
                         markColor = colors.mark,
                         selectionColor = colors.selection,
@@ -1596,6 +1873,8 @@ private fun ReaderPageContent(
                     color = colors.text,
                     justify = style.justify && !block.isHeader,
                     backgrounds = backgrounds,
+                    underlines = notesMark,
+                    underlineColor = colors.mark,
                     modifier = Modifier
                         .padding(horizontal = style.margins.dp.dp)
                         .padding(top = block.topDp, bottom = block.bottomDp)
@@ -1720,12 +1999,11 @@ private fun styledText(
     notes: List<NoteSpan>,
     color: Color,
     quotes: List<IntRange> = emptyList(),
-    noteMarks: List<IntRange> = emptyList(),
     selected: IntRange? = null,
     markColor: Color = Color.Unspecified,
     selectionColor: Color = Color.Unspecified,
 ): AnnotatedString {
-    if (notes.isEmpty() && quotes.isEmpty() && noteMarks.isEmpty() && selected == null) {
+    if (notes.isEmpty() && quotes.isEmpty() && selected == null) {
         return AnnotatedString(text)
     }
     return buildAnnotatedString {
@@ -1736,14 +2014,6 @@ private fun styledText(
         }
         quotes.forEach { range ->
             addStyle(SpanStyle(background = markColor), range.first, range.last + 1)
-        }
-        // Заметка — только подчёркивание, без фона.
-        noteMarks.forEach { range ->
-            addStyle(
-                SpanStyle(textDecoration = TextDecoration.Underline),
-                range.first,
-                range.last + 1,
-            )
         }
         notes.forEach { span ->
             val start = span.start.coerceIn(0, text.length)
@@ -1979,7 +2249,6 @@ private fun ReaderParagraph(
             notes = notes,
             color = colors.accent,
             quotes = emptyList(),
-            noteMarks = notesMark,
             selected = null,
             markColor = colors.mark,
             selectionColor = colors.selection,
@@ -1988,6 +2257,8 @@ private fun ReaderParagraph(
         color = colors.text,
         justify = style.justify,
         backgrounds = backgrounds,
+        underlines = notesMark,
+        underlineColor = colors.mark,
         modifier = Modifier
             .padding(
                 horizontal = style.margins.dp.dp,
@@ -2019,6 +2290,8 @@ private fun ReaderParagraph(
 private fun ReaderFooter(
     chapterTitle: String?,
     percent: Int,
+    /** «стр. N из M», если включена нумерация страниц. */
+    pageLabel: String? = null,
     pagesLeft: Int?,
     noText: Boolean = false,
     onSeek: (Float) -> Unit,
@@ -2079,8 +2352,17 @@ private fun ReaderFooter(
                 modifier = Modifier.weight(1f),
             )
             // Сколько страниц осталось до конца главы — тем же кеглем, что и
-            // счётчик «N%» под текстом.
-            if (pagesLeft != null && pagesLeft > 0) {
+            // счётчик «N%» под текстом. Включённая нумерация важнее остатка.
+            if (pageLabel != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = pageLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            } else if (pagesLeft != null && pagesLeft > 0) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = stringResource(R.string.reader_pages_left, pagesLeft),
@@ -2105,7 +2387,7 @@ private fun ReaderFooter(
         } else {
             percent
         }
-        val trackColor = colors.outlineVariant
+        val trackColor = MaterialTheme.colorScheme.surfaceVariant
         val fillColor = MaterialTheme.colorScheme.primary
         val seek: (Float) -> Unit = { raw ->
             val value = raw.coerceIn(0f, 1f)
@@ -2139,9 +2421,9 @@ private fun ReaderFooter(
         Canvas(
             modifier = Modifier.fillMaxSize(),
         ) {
-            val trackWidth = 6.dp.toPx()
-            val radius = trackWidth / 2f
-            val dotRadius = 6.dp.toPx()
+            // Как таймлайн главы в аудиоплеере: тонкая дорожка 3 dp и точка 14 dp.
+            val trackWidth = 3.dp.toPx()
+            val dotRadius = 7.dp.toPx()
             val centerY = size.height / 2f
             val startX = dotRadius
             val endX = size.width - dotRadius
@@ -2232,6 +2514,10 @@ private val COMPACT_ACTION_SIZE = 36.dp
 /** Нижнее поле страницы: место под счётчик «N%» и воздух под текстом. */
 private val PAGE_FOOTER_HEIGHT = 64.dp
 
+/** Пауза перед пересборкой страниц: гасит серии изменений размера (IME, поворот). */
+private const val PAGINATION_DEBOUNCE_MS = 120L
+
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReaderTocSheet(
@@ -2305,7 +2591,7 @@ private fun ReaderTocSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReaderBookmarksSheet(
+internal fun ReaderBookmarksSheet(
     bookmarks: List<Bookmark>,
     alreadyBookmarked: Boolean,
     onAdd: () -> Unit,
@@ -2351,25 +2637,47 @@ private fun ReaderBookmarksSheet(
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     text = bookmark.label.ifBlank {
-                                        stringResource(
-                                            R.string.bookmark_position,
-                                            bookmark.chapterIndex + 1,
-                                            bookmark.segmentIndex + 1,
-                                        )
+                                        if (bookmark.page >= 0) {
+                                            stringResource(
+                                                R.string.pdf_page_number,
+                                                bookmark.page + 1,
+                                            )
+                                        } else {
+                                            stringResource(
+                                                R.string.bookmark_position,
+                                                bookmark.chapterIndex + 1,
+                                                bookmark.segmentIndex + 1,
+                                            )
+                                        }
                                     },
                                     style = MaterialTheme.typography.bodyLarge,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Text(
-                                    text = stringResource(
-                                        R.string.bookmark_position,
-                                        bookmark.chapterIndex + 1,
-                                        bookmark.segmentIndex + 1,
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (bookmark.page >= 0) {
+                                        PdfSourceBadge()
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Text(
+                                        text = if (bookmark.page >= 0) {
+                                            stringResource(
+                                                R.string.pdf_page_number,
+                                                bookmark.page + 1,
+                                            )
+                                        } else {
+                                            stringResource(
+                                                R.string.bookmark_position,
+                                                bookmark.chapterIndex + 1,
+                                                bookmark.segmentIndex + 1,
+                                            )
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                             IconButton(onClick = { onDelete(bookmark.id) }) {
                                 Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
@@ -2387,6 +2695,7 @@ private fun ReaderBookmarksSheet(
 private fun ReaderSettingsSheet(
     style: ReaderStyle,
     onChange: (ReaderStyle) -> Unit,
+    onAdvanced: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     // Открываем сразу развёрнутой: иначе шторка останавливается на половине
@@ -2569,6 +2878,28 @@ private fun ReaderSettingsSheet(
                     onCheckedChange = { onChange(style.copy(justify = it)) },
                 )
             }
+
+            // Дополнительные настройки: зоны, громкость, яркость, нумерация.
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onAdvanced)
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.reader_advanced),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             // Отступ снизу: последняя строка не должна липнуть к краю экрана.
             Spacer(Modifier.height(24.dp))
         }
@@ -2577,7 +2908,221 @@ private fun ReaderSettingsSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun ReaderAdvancedSheet(
+    style: ReaderStyle,
+    onChange: (ReaderStyle) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.reader_settings_title),
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(16.dp))
+
+            SectionLabel(stringResource(R.string.reader_section_controls))
+            Text(
+                text = stringResource(R.string.reader_tap_zones),
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ReaderTapZones.entries.forEach { zones ->
+                    FilterChip(
+                        selected = style.tapZones == zones,
+                        onClick = { onChange(style.copy(tapZones = zones)) },
+                        label = {
+                            Text(
+                                stringResource(
+                                    when (zones) {
+                                        ReaderTapZones.BOTH -> R.string.reader_tap_zones_both
+                                        ReaderTapZones.RIGHT_ONLY -> R.string.reader_tap_zones_right
+                                        ReaderTapZones.LEFT_ONLY -> R.string.reader_tap_zones_left
+                                    },
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            SettingSwitch(
+                label = stringResource(R.string.reader_invert_zones),
+                checked = style.invertZones,
+                onChange = { onChange(style.copy(invertZones = it)) },
+            )
+            SettingSwitch(
+                label = stringResource(R.string.reader_volume_keys),
+                checked = style.volumeKeys,
+                onChange = { onChange(style.copy(volumeKeys = it)) },
+            )
+            SettingSwitch(
+                label = stringResource(R.string.reader_brightness_gesture),
+                checked = style.brightnessGesture,
+                onChange = { onChange(style.copy(brightnessGesture = it)) },
+            )
+
+            Spacer(Modifier.height(16.dp))
+            SectionLabel(stringResource(R.string.reader_section_view))
+            SettingSwitch(
+                label = stringResource(R.string.reader_page_numbers),
+                checked = style.pageNumbers,
+                onChange = { onChange(style.copy(pageNumbers = it)) },
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.reader_orientation),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReaderOrientation.entries.forEach { orientation ->
+                    FilterChip(
+                        selected = style.orientation == orientation,
+                        onClick = { onChange(style.copy(orientation = orientation)) },
+                        label = {
+                            Text(
+                                stringResource(
+                                    when (orientation) {
+                                        ReaderOrientation.SYSTEM -> R.string.reader_orientation_system
+                                        ReaderOrientation.PORTRAIT -> R.string.reader_orientation_portrait
+                                        ReaderOrientation.LANDSCAPE -> R.string.reader_orientation_landscape
+                                    },
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            SettingSwitch(
+                label = stringResource(R.string.reader_system_nav),
+                checked = style.systemNavVisible,
+                onChange = { onChange(style.copy(systemNavVisible = it)) },
+            )
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun SettingSwitch(
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!checked) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** Вертикальный свайп по левому краю меняет яркость окна. */
+@Composable
+private fun BrightnessEdge(
+    brightness: Float,
+    onChange: (Float) -> Unit,
+    progress: androidx.compose.runtime.MutableState<Float?>,
+    modifier: Modifier = Modifier,
+) {
+    var shown by remember { mutableFloatStateOf(brightness) }
+    // pointerInput(Unit) живёт всё время, поэтому лямбды берём «свежие»:
+    // иначе onChange несёт старый style и вместе с яркостью сбрасывает,
+    // например, поля страницы к прежнему значению.
+    val currentOnChange by rememberUpdatedState(onChange)
+    val currentBrightness by rememberUpdatedState(brightness)
+    Box(
+        modifier
+            .width(28.dp)
+            .fillMaxHeight()
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        shown = currentBrightness
+                        progress.value = shown
+                    },
+                    onDragEnd = { progress.value = null },
+                    onDragCancel = { progress.value = null },
+                    onVerticalDrag = { change, drag ->
+                        change.consume()
+                        val delta = -drag / size.height.toFloat()
+                        shown = (shown + delta)
+                            .coerceIn(ReaderSettingsStore.MIN_BRIGHTNESS, 1f)
+                        currentOnChange(shown)
+                        progress.value = shown
+                    },
+                )
+            },
+    )
+}
+
+/**
+ * Крупный процент яркости по центру страницы. Читает состояние только здесь,
+ * поэтому протяжка не перерисовывает всю читалку.
+ */
+@Composable
+private fun BrightnessIndicator(
+    progress: androidx.compose.runtime.MutableState<Float?>,
+    textColor: Color,
+    plateColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val value = progress.value ?: return
+    Text(
+        text = "${(value * 100).toInt()}%",
+        style = MaterialTheme.typography.displayLarge,
+        color = textColor,
+        textAlign = TextAlign.Center,
+        modifier = modifier
+            .background(plateColor.copy(alpha = 0.95f), RoundedCornerShape(24.dp))
+            .padding(horizontal = 32.dp, vertical = 12.dp),
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun ReaderBrightnessSlider(value: Float, onChange: (Float) -> Unit) {
+    // Своя тонкая дорожка (штатная M3 в этой версии — «палочка» и стоп-точка,
+    // это ломает вид). Доли считаем от valueRange: `state.value` — это сырое
+    // значение, и при range 0.05…1 заливка уезжала за ползунок.
     Slider(
         value = value.coerceIn(ReaderSettingsStore.MIN_BRIGHTNESS, 1f),
         onValueChange = onChange,
@@ -2586,6 +3131,8 @@ private fun ReaderBrightnessSlider(value: Float, onChange: (Float) -> Unit) {
             thumbColor = Color.Transparent,
             activeTrackColor = Color.Transparent,
             inactiveTrackColor = Color.Transparent,
+            activeTickColor = Color.Transparent,
+            inactiveTickColor = Color.Transparent,
         ),
         thumb = {
             Box(
@@ -2595,6 +3142,12 @@ private fun ReaderBrightnessSlider(value: Float, onChange: (Float) -> Unit) {
             )
         },
         track = { state ->
+            val range = state.valueRange.endInclusive - state.valueRange.start
+            val fraction = if (range > 0f) {
+                ((state.value - state.valueRange.start) / range).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -2603,7 +3156,7 @@ private fun ReaderBrightnessSlider(value: Float, onChange: (Float) -> Unit) {
             ) {
                 Box(
                     Modifier
-                        .fillMaxWidth(state.value.coerceIn(0f, 1f))
+                        .fillMaxWidth(fraction)
                         .height(3.dp)
                         .background(MaterialTheme.colorScheme.primary, CircleShape),
                 )
@@ -2856,4 +3409,20 @@ private fun Context.findActivity(): Activity? {
         current = current.baseContext
     }
     return current as? Activity
+}
+
+/**
+ * Полноэкранный диалог читалки (поиск, цитаты и заметки, редактор заметки).
+ *
+ * Диалог по умолчанию затемняет окно под собой, а вместе с ним и строку
+ * состояния: она выглядит тёмной полосой над светлым экраном. Оверлеи занимают
+ * весь экран, поэтому затемнение не нужно — снимаем его.
+ */
+@Composable
+internal fun DialogWindowEffects() {
+    val view = LocalView.current
+    LaunchedEffect(view) {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
+        window.setDimAmount(0f)
+    }
 }

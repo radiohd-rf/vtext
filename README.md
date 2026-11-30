@@ -131,6 +131,7 @@ app/src/main/java/ru/vtext/app/
 - `docs/SPEC-audiobook.md` — спецификация плеера аудиокниг
 - `docs/SPEC-cleanup.md` — рефакторинг и уборка проекта
 - `docs/UI.md` — дизайн-система «Тёплая бумага»
+- `docs/YANDEX-BOOKS.md` — разбор Яндекс Книг: форматы, архитектура, ТЗ и размер APK
 - `THIRD_PARTY_NOTICES.md` — лицензии сторонних компонентов
 
 ## Лицензия

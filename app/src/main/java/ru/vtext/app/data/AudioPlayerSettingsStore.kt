@@ -7,39 +7,51 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Настройки плеера аудиокниг: на сколько секунд перематывают кнопки «назад» и «вперёд».
- * Значения хранятся в SharedPreferences и транслируются через StateFlow.
+ *
+ * Шаг — 5 секунд, диапазон 5…120: как в Яндекс Книгах, где интервал меняется
+ * степперами, а не фиксированным набором.
  */
 class AudioPlayerSettingsStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("audio_player", Context.MODE_PRIVATE)
 
     private val _backSkipMs = MutableStateFlow(
-        prefs.getInt(KEY_BACK, DEFAULT_BACK).takeIf { it in SKIP_OPTIONS } ?: DEFAULT_BACK,
+        snap(prefs.getInt(KEY_BACK, DEFAULT_BACK)),
     )
     val backSkipMs: StateFlow<Int> = _backSkipMs.asStateFlow()
 
     private val _forwardSkipMs = MutableStateFlow(
-        prefs.getInt(KEY_FORWARD, DEFAULT_FORWARD).takeIf { it in SKIP_OPTIONS } ?: DEFAULT_FORWARD,
+        snap(prefs.getInt(KEY_FORWARD, DEFAULT_FORWARD)),
     )
     val forwardSkipMs: StateFlow<Int> = _forwardSkipMs.asStateFlow()
 
     fun setBackSkip(ms: Int) {
-        if (ms !in SKIP_OPTIONS) return
-        prefs.edit().putInt(KEY_BACK, ms).apply()
-        _backSkipMs.value = ms
+        val value = snap(ms)
+        prefs.edit().putInt(KEY_BACK, value).apply()
+        _backSkipMs.value = value
     }
 
     fun setForwardSkip(ms: Int) {
-        if (ms !in SKIP_OPTIONS) return
-        prefs.edit().putInt(KEY_FORWARD, ms).apply()
-        _forwardSkipMs.value = ms
+        val value = snap(ms)
+        prefs.edit().putInt(KEY_FORWARD, value).apply()
+        _forwardSkipMs.value = value
     }
 
     companion object {
-        val SKIP_OPTIONS = listOf(15_000, 30_000, 60_000)
+        const val STEP_MS = 5_000
+        const val MIN_SKIP_MS = 5_000
+        const val MAX_SKIP_MS = 120_000
         const val DEFAULT_BACK = 15_000
         const val DEFAULT_FORWARD = 30_000
+
         private const val KEY_BACK = "skip_back_ms"
         private const val KEY_FORWARD = "skip_forward_ms"
+
+        /** Приводит значение к ближайшему шагу и диапазону. */
+        fun snap(ms: Int): Int {
+            val clamped = ms.coerceIn(MIN_SKIP_MS, MAX_SKIP_MS)
+            val steps = (clamped + STEP_MS / 2) / STEP_MS
+            return (steps * STEP_MS).coerceIn(MIN_SKIP_MS, MAX_SKIP_MS)
+        }
     }
 }

@@ -2,6 +2,32 @@ package ru.vtext.app.data
 
 import android.content.Context
 
+/** Зоны тапа для листания: с обеих сторон, только справа или только слева. */
+enum class ReaderTapZones(val id: String) {
+    BOTH("both"),
+    RIGHT_ONLY("right"),
+    LEFT_ONLY("left"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): ReaderTapZones =
+            entries.firstOrNull { it.id == id } ?: BOTH
+    }
+}
+
+/** Ориентация экрана чтения. */
+enum class ReaderOrientation(val id: String) {
+    SYSTEM("system"),
+    PORTRAIT("portrait"),
+    LANDSCAPE("landscape"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): ReaderOrientation =
+            entries.firstOrNull { it.id == id } ?: SYSTEM
+    }
+}
+
 /** Настройки читалки: тема, шрифт, размер, интервал, поля, яркость // прокрутка. */
 class ReaderSettingsStore(context: Context) {
 
@@ -82,6 +108,55 @@ class ReaderSettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_JUSTIFY, value).apply()
         }
 
+    /** Где тап листает страницу: both / right / left. */
+    var tapZones: ReaderTapZones
+        get() = ReaderTapZones.fromId(prefs.getString(KEY_TAP_ZONES, null))
+        set(value) {
+            prefs.edit().putString(KEY_TAP_ZONES, value.id).apply()
+        }
+
+    /** Поменять левую и правую зоны местами. */
+    var invertZones: Boolean
+        get() = prefs.getBoolean(KEY_INVERT_ZONES, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_INVERT_ZONES, value).apply()
+        }
+
+    /** Листать кнопками громкости. */
+    var volumeKeys: Boolean
+        get() = prefs.getBoolean(KEY_VOLUME_KEYS, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_VOLUME_KEYS, value).apply()
+        }
+
+    /** Менять яркость свайпом по левому краю. */
+    var brightnessGesture: Boolean
+        get() = prefs.getBoolean(KEY_BRIGHTNESS_GESTURE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_BRIGHTNESS_GESTURE, value).apply()
+        }
+
+    /** Показывать номер страницы. */
+    var pageNumbers: Boolean
+        get() = prefs.getBoolean(KEY_PAGE_NUMBERS, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_PAGE_NUMBERS, value).apply()
+        }
+
+    /** Ориентация экрана чтения. */
+    var orientation: ReaderOrientation
+        get() = ReaderOrientation.fromId(prefs.getString(KEY_ORIENTATION, null))
+        set(value) {
+            prefs.edit().putString(KEY_ORIENTATION, value.id).apply()
+        }
+
+    /** Показывать системную навигацию. */
+    var systemNavVisible: Boolean
+        get() = prefs.getBoolean(KEY_SYSTEM_NAV, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SYSTEM_NAV, value).apply()
+        }
+
     private fun migrateTheme(value: String?): String = when (value) {
         null, "" -> THEME_WHITE
         "paper" -> THEME_WHITE
@@ -96,7 +171,7 @@ class ReaderSettingsStore(context: Context) {
         const val DEFAULT_SIZE = 16
         const val DEFAULT_LINE_HEIGHT = 1.55f
         const val DEFAULT_MARGIN = 20
-        const val MIN_BRIGHTNESS = 0.05f
+        const val MIN_BRIGHTNESS = 0f
         const val DEFAULT_BRIGHTNESS = 0.6f
 
         /**
@@ -124,5 +199,12 @@ class ReaderSettingsStore(context: Context) {
         private const val KEY_FOLLOW_SYSTEM_BRIGHTNESS = "brightness_system"
         private const val KEY_SCROLL_MODE = "scroll_mode"
         private const val KEY_JUSTIFY = "justify"
+        private const val KEY_TAP_ZONES = "tap_zones"
+        private const val KEY_INVERT_ZONES = "invert_zones"
+        private const val KEY_VOLUME_KEYS = "volume_keys"
+        private const val KEY_BRIGHTNESS_GESTURE = "brightness_gesture"
+        private const val KEY_PAGE_NUMBERS = "page_numbers"
+        private const val KEY_ORIENTATION = "orientation"
+        private const val KEY_SYSTEM_NAV = "system_nav"
     }
 }

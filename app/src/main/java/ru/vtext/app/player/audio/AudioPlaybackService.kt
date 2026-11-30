@@ -30,6 +30,16 @@ class AudioPlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, coordinator.player)
             .setSessionActivity(openApp)
             .build()
+        // Дорожки очистили (stop/close) — сервис и уведомление больше не нужны.
+        coordinator.player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == androidx.media3.common.Player.STATE_IDLE &&
+                    coordinator.player.mediaItemCount == 0
+                ) {
+                    stopSelf()
+                }
+            }
+        })
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

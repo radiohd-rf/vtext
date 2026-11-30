@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import ru.vtext.app.data.AudioBookmark
 import ru.vtext.app.data.AudioBookmarkStore
+import ru.vtext.app.data.AudioDownloadManager
 import ru.vtext.app.data.AudioProgressStore
 import ru.vtext.app.data.AudioRepository
 import ru.vtext.app.data.BookRepository
@@ -77,6 +78,7 @@ class AudioPlaybackCoordinator(
     private val settings: PlaybackSettingsStore,
     private val bookmarkStore: AudioBookmarkStore,
     private val yandex: YandexDiskClient,
+    private val downloads: AudioDownloadManager,
     private val bookSettings: BookSettingsStore = BookSettingsStore(context),
 ) {
 
@@ -93,8 +95,17 @@ class AudioPlaybackCoordinator(
             if (uri.scheme != REMOTE_SCHEME) return dataSpec
             val key = uri.getQueryParameter("key") ?: return dataSpec
             val path = uri.getQueryParameter("path") ?: return dataSpec
+            // Уже скачанная дорожка играет с устройства, даже если плейлист
+            // собрали раньше, чем закончилась загрузка.
+            val book = uri.getQueryParameter("book")
+            if (book != null) {
+                downloads.localFile(book, path)?.let { file ->
+                    return dataSpec.withUri(Uri.fromFile(file))
+                }
+            }
             val href = runBlocking { yandex.resolveHref(key, path) }
-            return dataSpec.withUri(Uri.parse(href))        }
+            return dataSpec.withUri(Uri.parse(href))
+        }
     }
 
     val player: ExoPlayer = ExoPlayer.Builder(appContext)
@@ -106,6 +117,10 @@ class AudioPlaybackCoordinator(
         .build()
 
     private val _state = MutableStateFlow(AudioPlayerState())
+
+    /** Когда аудиокнигу запускали/загружали: библиотека выбирает по нему мини-плеер. */
+    var lastActiveAt: Long = 0L
+        private set
     val state: StateFlow<AudioPlayerState> = _state.asStateFlow()
 
     /** Клиент к собственной сессии: гарантирует, что сервис поднят до старта звука. */
@@ -179,6 +194,7 @@ class AudioPlaybackCoordinator(
     /** Открыть книгу и, при необходимости, начать воспроизведение. */
     fun load(bookId: String, autoPlay: Boolean) {
         durationProbe?.cancel()
+        lastActiveAt = System.currentTimeMillis()
         // Позицию прошлой книги сохраняем до пересборки плейлиста: иначе события
         // нового плейлиста успевают записаться под старым bookId.
         savePosition()
@@ -201,6 +217,8 @@ class AudioPlaybackCoordinator(
                 )
                 return@launch
             }
+            // Отметки о скачанных файлах восстанавливаем из tracks.json.
+            downloads.seed(bookId, tracks)
 
             val saved = progress.get(bookId)
             val startChapter = (saved?.chapterIndex ?: 0).coerceIn(0, tracks.lastIndex)
@@ -264,6 +282,28 @@ class AudioPlaybackCoordinator(
     }
 
     /**
+     * Скачивание поменяло tracks.json: обновляем список дорожек в состоянии,
+     * чтобы UI увидел локальные копии. Плейлист не пересобираем — резолвер
+     * сам подхватит файл.
+     */
+    fun onTracksChanged(bookId: String) {
+        if (_state.value.bookId != bookId) return
+        scope.launch {
+            val tracks = audio.tracks(bookId)
+            if (tracks.isEmpty()) return@launch
+            downloads.seed(bookId, tracks)
+            _state.update { state ->
+                if (state.bookId != bookId) return@update state
+                state.copy(
+                    tracks = tracks,
+                    durationMs = tracks.getOrNull(state.chapterIndex)?.durationMs
+                        ?: state.durationMs,
+                )
+            }
+        }
+    }
+
+    /**
      * У онлайн-книг длительности дорожек неизвестны, пока их не проиграешь.
      * Дозапрашиваем метаданные в фоне, чтобы счётчик «до конца книги» был точным,
      * и сохраняем результат в tracks.json.
@@ -318,8 +358,10 @@ class AudioPlaybackCoordinator(
         val safeChapter = chapter.coerceIn(0, tracks.lastIndex)
         player.setMediaItems(
             tracks.map { track ->
+                // Онлайн-дорожку всегда отдаём схемой yandex://, а резолвер сам
+                // подставит скачанный файл. Так удаление копии не ломает плейлист.
                 val uri = if (track.remote && publicKey != null) {
-                    remoteUri(publicKey, track.path)
+                    remoteUri(publicKey, track.path, book.id)
                 } else {
                     Uri.fromFile(File(track.path))
                 }
@@ -345,6 +387,7 @@ class AudioPlaybackCoordinator(
             player.seekTo(0, 0L)
             _state.update { it.copy(isFinished = false) }
         }
+        lastActiveAt = System.currentTimeMillis()
         withService { player.play() }
     }
 
@@ -493,6 +536,23 @@ class AudioPlaybackCoordinator(
         _state.value = AudioPlayerState()
     }
 
+    /**
+     * Полное закрытие: как [stop], но ещё и убирает уведомление вместе с сервисом
+     * и отпускает контроллер. Следующий [play] поднимет сессию заново.
+     */
+    fun close() {
+        savePosition()
+        player.pause()
+        player.clearMediaItems()
+        _state.value = AudioPlayerState()
+        controller?.release()
+        controller = null
+        // Убираем сам сервис и его уведомление. Следующий play поднимет сессию заново.
+        appContext.stopService(
+            android.content.Intent(appContext, AudioPlaybackService::class.java),
+        )
+    }
+
     fun release() {
         savePosition()
         ticker?.cancel()
@@ -590,12 +650,13 @@ class AudioPlaybackCoordinator(
         _state.update { it.copy(sleepTimerMinutes = null, sleepEndsAt = null) }
     }
 
-    private fun remoteUri(publicKey: String, path: String): Uri =
+    private fun remoteUri(publicKey: String, path: String, bookId: String): Uri =
         Uri.Builder()
             .scheme(REMOTE_SCHEME)
             .authority("disk")
             .appendQueryParameter("key", publicKey)
             .appendQueryParameter("path", path)
+            .appendQueryParameter("book", bookId)
             .build()
 
     private fun mimeTypeOf(track: AudioTrack): String? =

@@ -7,12 +7,15 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import java.text.Collator
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.vtext.app.data.AnnotationStore
+import ru.vtext.app.data.AudioDownloadManager
 import ru.vtext.app.data.AudioProgressStore
 import ru.vtext.app.data.AudioRepository
 import ru.vtext.app.data.BookFlags
@@ -21,8 +24,10 @@ import ru.vtext.app.data.BookRepository
 import ru.vtext.app.data.CloudLibraryRepository
 import ru.vtext.app.data.BookStatus
 import ru.vtext.app.data.ProgressStore
+import ru.vtext.app.data.ReadingStatsStore
 import ru.vtext.app.domain.model.Book
 import ru.vtext.app.domain.model.BookKind
+import ru.vtext.app.domain.model.AudioTrack
 import ru.vtext.app.domain.model.TextPreset
 import ru.vtext.app.player.PlaybackCoordinator
 
@@ -41,7 +46,6 @@ enum class LibrarySort {
 enum class LibraryFilter {
     ALL,
     FAVORITE,
-    WANT,
     READ,
 }
 
@@ -50,6 +54,13 @@ data class ImportTask(
     val key: Int,
     val kind: BookKind,
     val progress: Int? = null,
+)
+
+/** Краткая статистика чтения для карточки над списком. */
+data class LibraryStats(
+    val minutesToday: Int,
+    val daysThisMonth: Int,
+    val streak: Int,
 )
 
 data class LibraryUiState(
@@ -64,6 +75,8 @@ data class LibraryUiState(
     val selected: Set<String> = emptySet(),
     /** Локальные книги, для которых в фоне собирается EPUB: id -> проценты. */
     val preparing: Map<String, Int> = emptyMap(),
+    /** Статистика чтения: сегодня, дни месяца, серия. */
+    val stats: LibraryStats? = null,
     val error: String? = null,
 ) {
     /** Книги после поиска, фильтра и сортировки — то, что видно в списке. */
@@ -92,7 +105,6 @@ data class LibraryUiState(
 private fun LibraryFilter.matches(flags: BookFlags): Boolean = when (this) {
     LibraryFilter.ALL -> true
     LibraryFilter.FAVORITE -> flags.favorite
-    LibraryFilter.WANT -> flags.status == BookStatus.WANT
     LibraryFilter.READ -> flags.status == BookStatus.READ
 }
 
@@ -120,6 +132,8 @@ class LibraryViewModel(
     private val annotationStore: AnnotationStore,
     private val pdfNotesStore: ru.vtext.app.ui.pdf.PdfNotesStore,
     private val cloudLibrary: CloudLibraryRepository,
+    private val audioDownloads: AudioDownloadManager,
+    private val readingStats: ReadingStatsStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -157,9 +171,21 @@ class LibraryViewModel(
                         books = books,
                         positions = readPositions(books),
                         flags = bookFlagsStore.all(),
+                        stats = LibraryStats(
+                            minutesToday = readingStats.minutesToday(),
+                            daysThisMonth = readingStats.daysThisMonth(),
+                            streak = readingStats.streakDays(),
+                        ),
                         selected = it.selected.filterTo(HashSet()) { id -> id in ids },
                     )
                 }
+                // Отметки о скачанных дорожках нужны шторке действий в библиотеке.
+                books.filter { it.kind == BookKind.AUDIO && it.audioPublicKey != null }
+                    .forEach { book ->
+                        runCatching {
+                            audioDownloads.seed(book.id, audioRepository.tracks(book.id))
+                        }
+                    }
                 // Обложки, которых ещё нет, достаём в фоне и тихо подставляем.
                 if (repository.ensureCovers()) {
                     val updated = repository.listBooks()
@@ -225,6 +251,31 @@ class LibraryViewModel(
                 )
             }
         }
+    }
+
+    /**
+     * Дорожки книги для шторки действий; заодно восстанавливает отметки
+     * о скачанных файлах.
+     */
+    suspend fun audioTracks(bookId: String): List<AudioTrack> = withContext(Dispatchers.IO) {
+        val tracks = audioRepository.tracks(bookId)
+        audioDownloads.seed(bookId, tracks)
+        tracks
+    }
+
+    /** Скачать всю аудиокнигу (уже скачанное пропускается). */
+    fun downloadAudio(bookId: String) {
+        viewModelScope.launch {
+            val tracks = withContext(Dispatchers.IO) { audioRepository.tracks(bookId) }
+            audioDownloads.enqueueBook(bookId, tracks)
+        }
+    }
+
+    fun cancelAudioDownload(bookId: String) = audioDownloads.cancel(bookId)
+
+    /** Удалить с устройства все скачанные файлы книги. */
+    fun removeAudioDownloads(bookId: String) {
+        viewModelScope.launch { audioDownloads.removeAll(bookId) }
     }
 
     /**
@@ -327,6 +378,7 @@ class LibraryViewModel(
         repository.delete(bookId)
         progressStore.clear(bookId)
         audioProgress.clear(bookId)
+        audioDownloads.forget(bookId)
         playback.clearIfBook(bookId)
         bookFlagsStore.clear(bookId)
         annotationStore.clear(bookId)
@@ -447,6 +499,8 @@ class LibraryViewModel(
             annotations: AnnotationStore,
             pdfNotes: ru.vtext.app.ui.pdf.PdfNotesStore,
             cloudLibrary: CloudLibraryRepository,
+            audioDownloads: AudioDownloadManager,
+            readingStats: ReadingStatsStore,
         ) = viewModelFactory {
             initializer {
                 LibraryViewModel(
@@ -459,6 +513,8 @@ class LibraryViewModel(
                     annotations,
                     pdfNotes,
                     cloudLibrary,
+                    audioDownloads,
+                    readingStats,
                 )
             }
         }

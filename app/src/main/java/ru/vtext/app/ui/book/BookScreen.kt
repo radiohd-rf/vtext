@@ -32,10 +32,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
@@ -118,6 +119,7 @@ fun BookScreen(
     startSegment: Int = -1,
     onBack: () -> Unit,
     onSettings: () -> Unit = {},
+    onOpenReader: (chapterIndex: Int, segmentIndex: Int) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as VtextApp).container
@@ -177,13 +179,28 @@ fun BookScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back),
+                            Icons.Default.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.collapse),
                         )
                     }
                 },
                 actions = {
                     if (state.book != null) {
+                        // Открыть текст на текущем фрагменте — как «Читать» в плеере
+                        // аудиокниг, только для озвучки. Нужен текст книги.
+                        if (state.book?.chapters?.isNotEmpty() == true) {
+                            IconButton(onClick = {
+                                onOpenReader(
+                                    state.player.chapterIndex,
+                                    state.player.segmentIndex,
+                                )
+                            }) {
+                                Icon(
+                                    Icons.Filled.AutoStories,
+                                    contentDescription = stringResource(R.string.player_open_reader),
+                                )
+                            }
+                        }
                         IconButton(onClick = { chapterSheet = true }) {
                             Icon(
                                 Icons.AutoMirrored.Filled.List,
