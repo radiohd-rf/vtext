@@ -3,6 +3,7 @@ package ru.vtext.app.ui.audio
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -44,6 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -119,6 +123,7 @@ fun MiniPlayer(
     onRewind: () -> Unit,
     onDismiss: () -> Unit = {},
     applyNavigationInsets: Boolean = true,
+    progress: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 ) {
     var offset by remember { mutableFloatStateOf(0f) }
@@ -168,66 +173,92 @@ fun MiniPlayer(
                 },
             color = NavigationBarDefaults.containerColor,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpen)
-                    .then(
-                        if (applyNavigationInsets) {
-                            Modifier.navigationBarsPadding()
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Cover(state.coverPath)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = state.chapter ?: state.title.orEmpty(),
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = state.title.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (state.kind == MiniKind.AUDIO) {
-                    RewindButton(seconds = backSkipMs / 1000, onClick = onRewind)
-                    Spacer(Modifier.width(4.dp))
-                    FilledIconButton(
-                        onClick = onTogglePlay,
-                        modifier = Modifier.size(44.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = if (state.isPlaying) {
-                                Icons.Default.Pause
-                            } else {
-                                Icons.Default.PlayArrow
-                            },
-                            contentDescription = stringResource(
-                                if (state.isPlaying) R.string.player_pause else R.string.player_play,
-                            ),
-                            modifier = Modifier.size(24.dp),
+            Box {
+                // Тонкая каёмка сверху — прогресс текущей главы. Только показ,
+                // без ползунка: тянуть её нельзя, чтобы не мешать свайпу.
+                val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                val barColor = MaterialTheme.colorScheme.primary
+                Canvas(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(2.dp),
+                ) {
+                    drawRect(color = trackColor, size = size)
+                    val fraction = progress().coerceIn(0f, 1f)
+                    if (fraction > 0f) {
+                        drawRect(
+                            color = barColor,
+                            topLeft = Offset.Zero,
+                            size = Size(size.width * fraction, size.height),
                         )
                     }
-                } else {
-                    FilledTonalButton(
-                        onClick = onOpen,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        Text(stringResource(R.string.player_open_reader))
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpen)
+                        .then(
+                            if (applyNavigationInsets) {
+                                Modifier.navigationBarsPadding()
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Cover(state.coverPath)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = state.chapter ?: state.title.orEmpty(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = state.title.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (state.kind == MiniKind.AUDIO) {
+                        RewindButton(seconds = backSkipMs / 1000, onClick = onRewind)
+                        Spacer(Modifier.width(4.dp))
+                        FilledIconButton(
+                            onClick = onTogglePlay,
+                            modifier = Modifier.size(44.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = if (state.isPlaying) {
+                                    Icons.Default.Pause
+                                } else {
+                                    Icons.Default.PlayArrow
+                                },
+                                contentDescription = stringResource(
+                                    if (state.isPlaying) {
+                                        R.string.player_pause
+                                    } else {
+                                        R.string.player_play
+                                    },
+                                ),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onOpen,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text(stringResource(R.string.player_open_reader))
+                        }
                     }
                 }
             }

@@ -3,6 +3,7 @@ package ru.vtext.app.ui.audio
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +58,30 @@ fun MiniPlayerHost(
     }
     if (dismissed) return
 
+    // Прогресс главы для каёмки сверху. Держим в отдельном состоянии: оно
+    // читается только в фазе отрисовки, поэтому тик воспроизведения
+    // перерисовывает полоску, но не собирает полосу заново.
+    val progress = remember(mini.kind, mini.bookId) { mutableFloatStateOf(0f) }
+    LaunchedEffect(mini.kind, mini.bookId) {
+        when (mini.kind) {
+            MiniKind.AUDIO -> container.audioPlayback.state.collect { s ->
+                progress.floatValue = if (s.durationMs > 0L) {
+                    (s.positionMs.toFloat() / s.durationMs).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+            }
+            MiniKind.TEXT -> container.playback.state.collect { s ->
+                val count = s.segmentCount
+                progress.floatValue = if (count > 0) {
+                    ((s.segmentIndex + 1).toFloat() / count).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+            }
+        }
+    }
+
     // У текстовой озвучки в состоянии нет обложки — берём её из meta.json.
     var fallbackCover by remember(mini.bookId) { mutableStateOf<String?>(null) }
     LaunchedEffect(mini.bookId, mini.coverPath) {
@@ -94,5 +119,6 @@ fun MiniPlayerHost(
             }
         },
         applyNavigationInsets = false,
+        progress = { progress.floatValue },
     )
 }
