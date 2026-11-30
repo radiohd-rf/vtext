@@ -12,6 +12,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -124,9 +125,12 @@ fun MainTabsScreen(
                         )
                     },
                     // Фон выбранной вкладки не нужен: состояние показывает
-                    // сама залитая иконка.
+                    // сама залитая иконка. Цвет — как у «+», сортировки и
+                    // остальных иконок приложения (`onSurfaceVariant`).
                     colors = NavigationBarItemDefaults.colors(
                         indicatorColor = Color.Transparent,
+                        selectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
                 )
             }
