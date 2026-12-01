@@ -183,7 +183,7 @@ fun ReaderSearchOverlay(
                     onClick = onClose,
                     iconRes = R.drawable.ic_back_circle,
                     contentDescription = stringResource(R.string.back),
-                    tint = colors.text,
+                    tint = colors.muted,
                 )
                 Text(
                     text = stringResource(R.string.reader_search_title),

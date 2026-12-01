@@ -1188,8 +1188,8 @@ fun ReaderScreen(
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = colors.background,
                             titleContentColor = colors.text,
-                            actionIconContentColor = colors.text,
-                            navigationIconContentColor = colors.text,
+                            actionIconContentColor = colors.muted,
+                            navigationIconContentColor = colors.muted,
                         ),
                     )
                     // Каёмка снизу — как у подвала.
@@ -2339,7 +2339,7 @@ private fun ReaderFooter(
                 Icons.AutoMirrored.Filled.List,
                 contentDescription = null,
                 modifier = Modifier.size(24.dp),
-                tint = colors.onSurface,
+                tint = colors.onSurfaceVariant,
             )
             Spacer(Modifier.width(10.dp))
             Text(
@@ -2476,7 +2476,7 @@ private fun ReaderFooter(
                         Icons.Filled.FormatQuote,
                         contentDescription = stringResource(R.string.reader_annotations),
                         modifier = Modifier.size(24.dp),
-                        tint = colors.onSurface,
+                        tint = colors.onSurfaceVariant,
                     )
                 }
                 IconButton(onClick = onBookmarks, modifier = Modifier.size(COMPACT_ACTION_SIZE)) {
@@ -2484,7 +2484,7 @@ private fun ReaderFooter(
                         Icons.Filled.BookmarkBorder,
                         contentDescription = stringResource(R.string.bookmarks),
                         modifier = Modifier.size(24.dp),
-                        tint = colors.onSurface,
+                        tint = colors.onSurfaceVariant,
                     )
                 }
                 IconButton(onClick = onAppearance, modifier = Modifier.size(COMPACT_ACTION_SIZE)) {
@@ -2492,7 +2492,7 @@ private fun ReaderFooter(
                         Icons.Filled.TextFields,
                         contentDescription = stringResource(R.string.reader_appearance),
                         modifier = Modifier.size(24.dp),
-                        tint = colors.onSurface,
+                        tint = colors.onSurfaceVariant,
                     )
                 }
                 IconButton(onClick = onListen, modifier = Modifier.size(COMPACT_ACTION_SIZE)) {
@@ -2500,7 +2500,7 @@ private fun ReaderFooter(
                         Icons.Filled.Headphones,
                         contentDescription = stringResource(R.string.reader_listen),
                         modifier = Modifier.size(24.dp),
-                        tint = colors.onSurface,
+                        tint = colors.onSurfaceVariant,
                     )
                 }
             }

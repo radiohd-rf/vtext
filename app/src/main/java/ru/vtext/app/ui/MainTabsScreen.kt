@@ -1,28 +1,33 @@
 package ru.vtext.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import ru.vtext.app.R
 import ru.vtext.app.ui.audio.MiniPlayerHost
@@ -112,28 +117,47 @@ fun MainTabsScreen(
             windowInsets = WindowInsets(0),
         ) {
             MainTab.entries.forEachIndexed { index, item ->
-                val selected = tab == index
-                NavigationBarItem(
-                    selected = selected,
+                TabButton(
+                    selected = tab == index,
                     onClick = { tab = index },
-                    icon = {
-                        Icon(
-                            painter = painterResource(
-                                if (selected) item.selectedIconRes else item.iconRes,
-                            ),
-                            contentDescription = stringResource(item.label),
-                        )
-                    },
-                    // Фон выбранной вкладки не нужен: состояние показывает
-                    // сама залитая иконка. Цвет — как у «+», сортировки и
-                    // остальных иконок приложения (`onSurfaceVariant`).
-                    colors = NavigationBarItemDefaults.colors(
-                        indicatorColor = Color.Transparent,
-                        selectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
+                    iconRes = if (tab == index) item.selectedIconRes else item.iconRes,
+                    label = item.label,
                 )
             }
         }
+    }
+}
+
+/**
+ * Вкладка таббара. Своя, а не `NavigationBarItem`: у штатной вкладки волна
+ * нажатия растянута на всю ячейку и выглядит овалом, а здесь она круглая.
+ * Фон выбранной вкладки не нужен — состояние показывает залитая иконка.
+ */
+@Composable
+private fun RowScope.TabButton(
+    selected: Boolean,
+    onClick: () -> Unit,
+    iconRes: Int,
+    label: Int,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .selectable(
+                selected = selected,
+                onClick = onClick,
+                role = Role.Tab,
+                interactionSource = interaction,
+                indication = ripple(bounded = true, radius = 24.dp),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = stringResource(label),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

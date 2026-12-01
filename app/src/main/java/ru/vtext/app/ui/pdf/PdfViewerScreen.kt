@@ -56,7 +56,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -663,13 +662,16 @@ fun PdfViewerScreen(
                             tint = if (zoomLocked) {
                                 MaterialTheme.colorScheme.primary
                             } else {
-                                LocalContentColor.current
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             },
                         )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
             )
                 }
@@ -989,7 +991,7 @@ private fun PdfFooter(
                         Icons.Filled.FormatQuote,
                         contentDescription = stringResource(R.string.reader_annotations),
                         modifier = Modifier.size(24.dp),
-                        tint = colors.onSurface,
+                        tint = colors.onSurfaceVariant,
                     )
                 }
                 IconButton(onClick = onBookmarks, modifier = Modifier.size(36.dp)) {
@@ -997,7 +999,7 @@ private fun PdfFooter(
                         Icons.Filled.BookmarkBorder,
                         contentDescription = stringResource(R.string.bookmarks),
                         modifier = Modifier.size(24.dp),
-                        tint = colors.onSurface,
+                        tint = colors.onSurfaceVariant,
                     )
                 }
             }
