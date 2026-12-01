@@ -53,6 +53,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -270,8 +271,10 @@ fun MiniPlayer(
 private fun RewindButton(seconds: Int, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
         Box(contentAlignment = Alignment.Center) {
+            // Тонкая круглая стрелка — той же толщины (1 единица), что кольца
+            // у «+» и сортировки.
             Icon(
-                Icons.Default.Replay,
+                painter = painterResource(R.drawable.ic_rewind_circle),
                 contentDescription = stringResource(R.string.player_rewind, seconds),
                 modifier = Modifier.size(36.dp),
                 tint = MaterialTheme.colorScheme.onSurface,

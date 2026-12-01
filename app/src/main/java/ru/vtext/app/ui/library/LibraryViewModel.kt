@@ -188,6 +188,7 @@ class LibraryViewModel(
     private val audioDownloads: AudioDownloadManager,
     private val textDownloads: TextDownloadManager,
     private val readingStats: ReadingStatsStore,
+    private val readingSession: ru.vtext.app.data.ReadingSessionStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -570,6 +571,7 @@ class LibraryViewModel(
         bookFlagsStore.clear(bookId)
         annotationStore.clear(bookId)
         pdfNotesStore.clear(bookId)
+        readingSession.clearIfBook(bookId)
     }
 
     /** Открытие книги: запоминаем время — по нему строится сортировка «недавние». */
@@ -710,6 +712,7 @@ class LibraryViewModel(
             audioDownloads: AudioDownloadManager,
             textDownloads: TextDownloadManager,
             readingStats: ReadingStatsStore,
+            readingSession: ru.vtext.app.data.ReadingSessionStore,
         ) = viewModelFactory {
             initializer {
                 LibraryViewModel(
@@ -724,6 +727,7 @@ class LibraryViewModel(
                     audioDownloads,
                     textDownloads,
                     readingStats,
+                    readingSession,
                 )
             }
         }

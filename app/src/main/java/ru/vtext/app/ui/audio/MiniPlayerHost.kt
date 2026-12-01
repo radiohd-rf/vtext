@@ -17,6 +17,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import ru.vtext.app.VtextApp
 
+/** Кандидат на показ в мини-плеере и время его последней активности. */
+private class MiniCandidate(
+    val mini: MiniPlayerState,
+    val at: Long,
+    val reading: Boolean,
+)
+
 /**
  * Полоса мини-плеера над таббаром. Живёт в одном месте для всех вкладок,
  * поэтому смахивание скрывает её сразу везде.
@@ -42,15 +49,39 @@ fun MiniPlayerHost(
         .collectAsStateWithLifecycle(initialValue = null)
     val backSkipMs by container.audioPlayerSettings.backSkipMs.collectAsStateWithLifecycle()
 
-    val mini = when {
-        audioMini == null -> textMini
-        textMini == null -> audioMini
-        else -> {
-            val audioAt = container.audioPlaybackOrNull?.lastActiveAt ?: 0L
-            val textAt = container.playbackOrNull?.lastActiveAt ?: 0L
-            if (audioAt >= textAt) audioMini else textMini
+    // Последняя открытая печатная книга: показываем её, даже если озвучку
+    // не запускали — с кнопкой «Читать» вместо транспорта.
+    val reading by container.readingSession.session.collectAsStateWithLifecycle()
+    val readingMini = reading?.let { session ->
+        MiniPlayerState(
+            kind = MiniKind.TEXT,
+            bookId = session.bookId,
+            title = session.title,
+            chapter = session.chapterTitle,
+            coverPath = session.coverPath,
+            isPlaying = false,
+            chapterIndex = session.chapterIndex,
+            segmentIndex = session.segmentIndex,
+        )
+    }
+
+    // Кто был активен последним — того и показываем: играющую аудиокнигу,
+    // озвучку текста или просто открытую печатную книгу.
+    val best = buildList {
+        audioMini?.let {
+            add(MiniCandidate(it, container.audioPlaybackOrNull?.lastActiveAt ?: 0L, false))
         }
-    } ?: return
+        textMini?.let {
+            add(MiniCandidate(it, container.playbackOrNull?.lastActiveAt ?: 0L, false))
+        }
+        readingMini?.let {
+            add(MiniCandidate(it, reading?.updatedAt ?: 0L, true))
+        }
+    }.maxByOrNull { it.at } ?: return
+
+    val mini = best.mini
+    // Ничего не звучит: полоса просто предлагает продолжить чтение.
+    val readingOnly = best.reading
 
     var dismissed by remember(mini.bookId) { mutableStateOf(false) }
     LaunchedEffect(mini.isPlaying) {
@@ -62,7 +93,12 @@ fun MiniPlayerHost(
     // читается только в фазе отрисовки, поэтому тик воспроизведения
     // перерисовывает полоску, но не собирает полосу заново.
     val progress = remember(mini.kind, mini.bookId) { mutableFloatStateOf(0f) }
-    LaunchedEffect(mini.kind, mini.bookId) {
+    LaunchedEffect(mini.kind, mini.bookId, readingOnly) {
+        if (readingOnly) {
+            // Ничего не звучит: показываем, докуда дочитали в главе.
+            progress.floatValue = reading?.progress ?: 0f
+            return@LaunchedEffect
+        }
         when (mini.kind) {
             MiniKind.AUDIO -> container.audioPlayback.state.collect { s ->
                 progress.floatValue = if (s.durationMs > 0L) {
@@ -112,10 +148,15 @@ fun MiniPlayerHost(
         onRewind = { container.audioPlayback.seekBy(-backSkipMs.toLong()) },
         onDismiss = {
             dismissed = true
-            // Смахивание — «закрыть»: останавливаем и убираем уведомление.
-            when (mini.kind) {
-                MiniKind.AUDIO -> container.audioPlayback.close()
-                MiniKind.TEXT -> container.playback.stop()
+            if (readingOnly) {
+                // Это была просто «продолжить чтение» — убираем подсказку.
+                container.readingSession.clear()
+            } else {
+                // Смахивание — «закрыть»: останавливаем и убираем уведомление.
+                when (mini.kind) {
+                    MiniKind.AUDIO -> container.audioPlayback.close()
+                    MiniKind.TEXT -> container.playback.stop()
+                }
             }
         },
         applyNavigationInsets = false,

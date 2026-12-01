@@ -61,6 +61,8 @@ class AppContainer(application: Application, private val appScope: CoroutineScop
     val pdfNotes = ru.vtext.app.ui.pdf.PdfNotesStore(application)
     val bookFlags = ru.vtext.app.data.BookFlagsStore(application)
     val readingStats = ru.vtext.app.data.ReadingStatsStore(application)
+    /** Последняя читаемая печатная книга — для мини-плеера «Читать». */
+    val readingSession = ru.vtext.app.data.ReadingSessionStore(application)
 
     /** Кнопки громкости листают страницы, пока открыта читалка. */
     @Volatile

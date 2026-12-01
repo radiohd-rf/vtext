@@ -197,6 +197,7 @@ fun ReaderScreen(
             bookmarks = container.bookmarks,
             settings = container.readerSettings,
             annotationStore = container.annotations,
+            readingSession = container.readingSession,
             startChapter = startChapter,
             startSegment = startSegment,
         ),

@@ -22,6 +22,8 @@ import ru.vtext.app.data.Bookmark
 import ru.vtext.app.data.BookmarkStore
 import ru.vtext.app.data.ProgressStore
 import ru.vtext.app.data.ReaderSettingsStore
+import ru.vtext.app.data.ReadingSession
+import ru.vtext.app.data.ReadingSessionStore
 import ru.vtext.app.domain.TextMarkup
 import ru.vtext.app.domain.bookPercent
 import ru.vtext.app.domain.notes.BookNotes
@@ -140,6 +142,7 @@ class ReaderViewModel(
     private val bookmarks: BookmarkStore,
     private val settings: ReaderSettingsStore,
     private val annotationStore: AnnotationStore,
+    private val readingSession: ReadingSessionStore,
     /** Позиция из плеера озвучки; -1 — открывать по сохранённому прогрессу. */
     private val startChapter: Int = -1,
     private val startSegment: Int = -1,
@@ -202,7 +205,26 @@ class ReaderViewModel(
                     ru.vtext.app.data.BookRepository.hasNoReadableText(book),
                 notes = BookNotes.parse(book),
             )
+            // Печатная книга открыта — мини-плеер теперь может предложить «Читать».
+            updateReadingSession(safeChapter, segment)
         }
+    }
+
+    /** Обновляет «последнюю читаемую книгу» для мини-плеера. */
+    private fun updateReadingSession(chapterIndex: Int, segmentIndex: Int) {
+        val book = _state.value.book ?: return
+        val chapter = book.chapters.getOrNull(chapterIndex) ?: return
+        readingSession.remember(
+            ReadingSession(
+                bookId = bookId,
+                chapterIndex = chapterIndex,
+                segmentIndex = segmentIndex.coerceAtLeast(0),
+                segmentCount = chapter.segments.size,
+                title = book.title,
+                chapterTitle = chapter.title,
+                coverPath = book.coverPath,
+            ),
+        )
     }
 
     /** Вызывается при прокрутке: сохраняет позицию на текущем абзаце. */
@@ -231,6 +253,7 @@ class ReaderViewModel(
                 positionIndex = index,
             )
         }
+        updateReadingSession(resolved.first, resolved.second)
     }
 
     /** Примечание для текущей главы и метки ссылки. */
@@ -430,6 +453,7 @@ class ReaderViewModel(
             bookmarks: BookmarkStore,
             settings: ReaderSettingsStore,
             annotationStore: AnnotationStore,
+            readingSession: ReadingSessionStore,
             startChapter: Int = -1,
             startSegment: Int = -1,
         ) = viewModelFactory {
@@ -441,6 +465,7 @@ class ReaderViewModel(
                     bookmarks,
                     settings,
                     annotationStore,
+                    readingSession,
                     startChapter,
                     startSegment,
                 )
