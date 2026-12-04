@@ -1,0 +1,131 @@
+package ru.vtext.app.ocr
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import java.io.Closeable
+import java.io.File
+import java.nio.FloatBuffer
+import java.nio.LongBuffer
+import org.json.JSONObject
+
+/** РЎС‚СЂРѕРєР°, РЅР°Р№РґРµРЅРЅР°СЏ Рё РїСЂРѕС‡РёС‚Р°РЅРЅР°СЏ OCR. */
+data class OcrLine(val box: LineBox, val text: String)
+
+/**
+ * РњРёРЅРёРјР°Р»СЊРЅС‹Р№ Р»РѕРєР°Р»СЊРЅС‹Р№ OCR РЅР° РјРѕРґРµР»СЏС… Indra: РґРµС‚РµРєС†РёСЏ СЃС‚СЂРѕРє + СЂР°СЃРїРѕР·РЅР°РІР°РЅРёРµ.
+ *
+ * РџРѕСЂС‚ `det_post.page_to_input/decode` Рё `rec_preproc.crop_line/pad_batch`
+ * РёР· `indra_ocr`. Р Р°СЃРєР»Р°РґРєР°, РїРѕСЂСЏРґРѕРє С‡С‚РµРЅРёСЏ Рё СЏР·С‹РєРѕРІР°СЏ РјРѕРґРµР»СЊ РїРѕРєР° РЅРµ
+ * РїРµСЂРµРЅРµСЃРµРЅС‹ вЂ” СЌС‚Рѕ СЃР»РµРґСѓСЋС‰РёРµ С€Р°РіРё (СЃРј. `docs/SPEC-ocr.md`).
+ */
+class IndraOcr(modelsDir: File, threads: Int = 4) : Closeable {
+
+    private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
+    private val options = OrtSession.SessionOptions().apply {
+        setIntraOpNumThreads(threads)
+        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+    }
+    private val det: OrtSession
+    private val rec: OrtSession
+    private val chars: List<String>
+
+    init {
+        require(modelsDir.isDirectory) { "РЅРµС‚ РїР°РїРєРё СЃ РјРѕРґРµР»СЏРјРё: $modelsDir" }
+        det = env.createSession(File(modelsDir, "det.onnx").absolutePath, options)
+        rec = env.createSession(File(modelsDir, "rec.onnx").absolutePath, options)
+        chars = readVocabulary(File(modelsDir, "meta.json"))
+    }
+
+    /** РЎС‚СЂР°РЅРёС†Р° С†РµР»РёРєРѕРј: РґРµС‚РµРєС†РёСЏ СЃС‚СЂРѕРє Рё РёС… С‡С‚РµРЅРёРµ. */
+    fun recognize(gray: GrayImage): List<OcrLine> {
+        val input = LineDetector.pageToInput(gray)
+        val detBoxes = runDetector(input)
+        if (detBoxes.isEmpty()) return emptyList()
+
+        val scale = input.scale
+        val pageBoxes = detBoxes.mapNotNull { box ->
+            val x0 = box.x0 / scale
+            val y0 = box.y0 / scale
+            val x1 = box.x1 / scale
+            val y1 = box.y1 / scale
+            if (x1 - x0 < 2f || y1 - y0 < 2f) return@mapNotNull null
+            LineBox(x0, y0, x1, y1, box.score)
+        }
+
+        val lines = pageBoxes.map { LineRecognizer.cropLine(gray, it) }
+        val texts = recognizeLines(lines)
+        return pageBoxes.mapIndexed { index, box -> OcrLine(box, texts[index]) }
+    }
+
+    private fun runDetector(input: LineDetector.Input): List<LineBox> {
+        val shape = longArrayOf(1, 1, input.height.toLong(), input.width.toLong())
+        val tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(input.ink), shape)
+        return tensor.use {
+            det.run(mapOf("x" to it)).use { result ->
+                val output = result.get(0) as OnnxTensor
+                val outHeight = input.height / LineDetector.OUT_STRIDE
+                val outWidth = input.width / LineDetector.OUT_STRIDE
+                val flat = FloatArray(3 * outHeight * outWidth)
+                val buffer = output.floatBuffer
+                buffer.get(flat)
+                LineDetector.decode(flat, outHeight, outWidth)
+            }
+        }
+    }
+
+    private fun recognizeLines(lines: List<LineRecognizer.Line>): List<String> {
+        val texts = arrayOfNulls<String>(lines.size)
+        val widths = lines.map { it.width }
+        for (batch in LineRecognizer.widthBatches(widths)) {
+            val batchLines = batch.map { lines[it] }
+            val (data, lineWidths, width) = LineRecognizer.batchOf(batchLines)
+            val height = batchLines.first().height
+            val realShape = longArrayOf(
+                batchLines.size.toLong(),
+                1,
+                height.toLong(),
+                width.toLong(),
+            )
+            val ids = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), realShape)
+            val w = OnnxTensor.createTensor(
+                env,
+                LongBuffer.wrap(lineWidths),
+                longArrayOf(batchLines.size.toLong()),
+            )
+            ids.use { x ->
+                w.use { widthsTensor ->
+                    rec.run(mapOf("x" to x, "widths" to widthsTensor)).use { result ->
+                        val idsTensor = result.get("ids").orElseThrow() as OnnxTensor
+                        val lengthsTensor = result.get("lengths").orElseThrow() as OnnxTensor
+                        val idsValue = idsTensor.value
+                        val lengthsValue = lengthsTensor.value
+                        val rows = idsValue as Array<LongArray>
+                        val lengths = lengthsValue as LongArray
+                        batch.forEachIndexed { i, lineIndex ->
+                            texts[lineIndex] = LineRecognizer.decodeTokens(
+                                rows[i],
+                                lengths[i].toInt(),
+                                chars,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return texts.map { it ?: "" }
+    }
+
+    override fun close() {
+        det.close()
+        rec.close()
+        options.close()
+    }
+
+    private fun readVocabulary(meta: File): List<String> {
+        val json = JSONObject(meta.readText())
+        val vocab = JSONObject(json.getString("vocab"))
+        val array = vocab.getJSONArray("chars")
+        return List(array.length()) { array.getString(it) }
+    }
+}

@@ -102,5 +102,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 
     testImplementation("junit:junit:4.13.2")
+    // OCR-тесты исполняются на JVM: настоящий onnxruntime и настоящий org.json
+    // (заглушка из android.jar бросает «not mocked»).
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.22.0")
+    testImplementation("org.json:json:20240303")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
