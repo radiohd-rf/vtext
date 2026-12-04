@@ -1,0 +1,118 @@
+package ru.vtext.app.ocr
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.content.Context
+import java.io.File
+import java.nio.FloatBuffer
+import java.nio.LongBuffer
+
+/**
+ * Проба скорости Indra OCR на устройстве: гоняет настоящие `det.onnx` и
+ * `rec.onnx` на «пустых» тензорах нужной формы. Время от значений не зависит,
+ * поэтому так можно понять, укладываемся ли мы по скорости до порта пайплайна.
+ */
+object OcrProbe {
+
+    private const val DET_H = 768
+    private const val DET_W = 1024
+    private const val REC_H = 96
+    private const val REC_W = 512
+    private const val REC_BATCH = 8
+    private const val LINES_PER_PAGE = 45
+    private const val PAGES_IN_BOOK = 400
+
+    fun run(context: Context, warmups: Int = 1, runs: Int = 3): String {
+        val dir = File(context.filesDir, "ocr-probe")
+        val detFile = File(dir, "det.onnx")
+        val recFile = File(dir, "rec.onnx")
+        if (!detFile.isFile || !recFile.isFile) {
+            return buildString {
+                appendLine("Модели не найдены в ${dir.absolutePath}")
+                appendLine("Нужны det.onnx и rec.onnx.")
+                appendLine("Положить: adb push … затем")
+                appendLine("adb shell run-as ru.vtext.app cp /data/local/tmp/*.onnx files/ocr-probe/")
+                appendLine("Сейчас в папке: " + dir.list()?.joinToString().orEmpty())
+            }
+        }
+
+        val env = OrtEnvironment.getEnvironment()
+        val options = OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceAtMost(4))
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        }
+        val det = env.createSession(detFile.absolutePath, options)
+        val rec = env.createSession(recFile.absolutePath, options)
+
+        val detInput = FloatArray(DET_H * DET_W)
+        val detShape = longArrayOf(1, 1, DET_H.toLong(), DET_W.toLong())
+        val recInput = FloatArray(REC_BATCH * REC_H * REC_W)
+        val recShape = longArrayOf(
+            REC_BATCH.toLong(),
+            1,
+            REC_H.toLong(),
+            REC_W.toLong(),
+        )
+        val widths = LongArray(REC_BATCH) { REC_W.toLong() }
+
+        val report = StringBuilder()
+        report.appendLine("Ядер: ${Runtime.getRuntime().availableProcessors()}")
+        report.appendLine("Модели: det ${detFile.length() / 1024} КБ, rec ${recFile.length() / 1024} КБ")
+        report.appendLine()
+
+        fun runDet(): Long {
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(detInput), detShape).use { tensor ->
+                det.run(mapOf("x" to tensor)).use { _ -> }
+            }
+            return 0L
+        }
+
+        fun runRec(): Long {
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(recInput), recShape).use { x ->
+                OnnxTensor.createTensor(env, LongBuffer.wrap(widths), longArrayOf(REC_BATCH.toLong()))
+                    .use { w ->
+                        rec.run(mapOf("x" to x, "widths" to w)).use { _ -> }
+                    }
+            }
+            return 0L
+        }
+
+        repeat(warmups) {
+            runDet()
+            runRec()
+        }
+
+        val detTimes = (1..runs).map { timeMs { runDet() } }
+        val recTimes = (1..runs).map { timeMs { runRec() } }
+
+        val detMs = detTimes.average()
+        val recLineMs = recTimes.average() / REC_BATCH
+        val pageSec = (detMs + recLineMs * LINES_PER_PAGE) / 1000.0
+        val bookMinutes = pageSec * PAGES_IN_BOOK / 60.0
+
+        report.appendLine("детекция страницы: ${fmt(detMs)} мс")
+        report.appendLine("распознавание строки: ${fmt(recLineMs)} мс (пачка $REC_BATCH)")
+        report.appendLine()
+        report.appendLine("оценка страницы (детекция + $LINES_PER_PAGE строк): ${fmt(pageSec * 1000)} мс")
+        report.appendLine("оценка книги ($PAGES_IN_BOOK стр.): ${fmt(bookMinutes)} мин")
+        report.appendLine()
+        report.appendLine("Порог из спеки: строка ≤ 150 мс, страница ≤ 10 с")
+        report.appendLine(
+            if (recLineMs <= 150 && pageSec <= 10) "→ укладываемся" else "→ НЕ укладываемся",
+        )
+
+        det.close()
+        rec.close()
+        options.close()
+        return report.toString()
+    }
+
+    private inline fun timeMs(block: () -> Unit): Long {
+        val started = System.nanoTime()
+        block()
+        return (System.nanoTime() - started) / 1_000_000
+    }
+
+    private fun fmt(value: Double): String = String.format("%.1f", value)
+}

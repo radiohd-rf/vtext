@@ -1,6 +1,7 @@
 package ru.vtext.app.ui.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -106,6 +107,7 @@ fun SettingsScreen(onBack: () -> Unit = {}, showBack: Boolean = true) {
     val update by viewModel.updateState.collectAsStateWithLifecycle()
     var modelPrompt by remember { mutableStateOf(false) }
     var showAddCloud by remember { mutableStateOf(false) }
+    var showOcrProbe by remember { mutableStateOf(false) }
     var pendingDisconnect by remember { mutableStateOf<ru.vtext.app.data.CloudConnection?>(null) }
     val cloudConnections by viewModel.cloudConnections.collectAsStateWithLifecycle()
     val cloudSyncStates by viewModel.cloudSyncStates.collectAsStateWithLifecycle()
@@ -236,13 +238,37 @@ fun SettingsScreen(onBack: () -> Unit = {}, showBack: Boolean = true) {
                     viewModel.downloadedUpdate()?.let { installUpdate(context, it) }
                 },
             )
+
+            // Служебная проба OCR: только в debug-сборке.
+            if (BuildConfig.DEBUG) {
+                item(key = "ocr_probe") {
+                    SettingsCard(selected = false, onClick = null) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { showOcrProbe = true }
+                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Проба OCR (скорость Indra)",
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
     }
 
+    if (showOcrProbe) {
+        OcrProbeDialog(onDismiss = { showOcrProbe = false })
+    }
+
     if (showAddCloud) {
-        ModalBottomSheet(
-            onDismissRequest = {
+        ModalBottomSheet(            onDismissRequest = {
                 showAddCloud = false
                 viewModel.clearCloudLinkError()
             },

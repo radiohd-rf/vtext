@@ -89,6 +89,8 @@ dependencies {
 
     // TorchScript Lite для Silero v5.
     implementation("org.pytorch:pytorch_android_lite:2.1.0")
+    // ONNX Runtime для OCR-пробы (и, если проба удастся, для Indra OCR).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 
     implementation(platform("androidx.compose:compose-bom:2025.09.01"))
     implementation("androidx.compose.ui:ui")
