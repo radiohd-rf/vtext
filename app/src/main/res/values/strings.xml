@@ -344,6 +344,11 @@
     <string name="ocr_download_error">Не удалось скачать модель</string>
     <string name="ocr_retry">Повторить</string>
     <string name="ocr_offer_time">Распознавание идёт в фоне: примерно 2 секунды на страницу.</string>
+    <string name="ocr_notification_channel">Распознавание скана</string>
+    <string name="ocr_notification_channel_description">Прогресс распознавания PDF</string>
+    <string name="ocr_notification_title">Распознавание скана</string>
+    <string name="ocr_notification_pages">Страница %1$d из %2$d</string>
+    <string name="ocr_notification_preparing">Подготовка…</string>
     <string name="ocr_models_size">Занято: %1$s МБ</string>
     <string name="ocr_offer_size">В книге примерно %1$d страниц: распознавание займёт около %2$d мин.</string>
 </resources>

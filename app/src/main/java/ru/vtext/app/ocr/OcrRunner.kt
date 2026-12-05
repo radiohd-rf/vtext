@@ -56,8 +56,12 @@ class OcrRunner(
             _state.value = State(error = "Модели OCR не установлены")
             return
         }
+        // Состояние «идёт» выставляем до запуска корутины: сервис уведомления
+        // в этот момент только создаётся и сразу видит, что работа есть
+        // (иначе он по первому же пустому состоянию закрылся бы).
+        _state.value = State(running = true, bookId = book.id)
+        OcrService.start(context)
         job = scope.launch(Dispatchers.Default) {
-            _state.value = State(running = true, bookId = book.id)
             try {
                 val pages = readPages(book)
                 if (pages.isEmpty()) {
