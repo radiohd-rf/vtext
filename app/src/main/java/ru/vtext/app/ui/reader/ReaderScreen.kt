@@ -74,6 +74,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,6 +83,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -203,12 +205,23 @@ fun ReaderScreen(
         ),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val ocr by container.ocrRunner.state.collectAsStateWithLifecycle()
+    // Распознавание закончилось — перечитываем книгу, у неё появился текст.
+    var ocrWasRunning by remember { mutableStateOf(false) }
+    LaunchedEffect(ocr.running) {
+        if (ocrWasRunning && !ocr.running && ocr.error == null) viewModel.load()
+        ocrWasRunning = ocr.running
+    }
     val style = state.style
     val colors = style.colors()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val haptics = LocalHapticFeedback.current
+
+    LaunchedEffect(ocr.error) {
+        ocr.error?.let { snackbar.showSnackbar(it) }
+    }
 
     var noteSheet by remember { mutableStateOf<NoteSheetState?>(null) }
     var showToc by remember { mutableStateOf(false) }
@@ -1242,6 +1255,13 @@ fun ReaderScreen(
                             ?.getOrNull(state.chapterIndex)?.page ?: -1
                         onOpenPdf(page)
                     },
+                    onOcr = if (container.ocrModels.isInstalled && state.book != null) {
+                        { container.ocrRunner.start(state.book!!) }
+                    } else {
+                        null
+                    },
+                    ocrProgress = if (ocr.running && ocr.bookId == bookId) ocr.progress else null,
+                    onOcrCancel = { container.ocrRunner.cancel() },
                     modifier = Modifier
                         .onSizeChanged { footerHeightPx = it.height },
                 )
@@ -2302,6 +2322,10 @@ private fun ReaderFooter(
     onAnnotations: () -> Unit,
     onListen: () -> Unit,
     onOpenPdf: (() -> Unit)? = null,
+    /** OCR скана: null — кнопки нет (модели не установлены). */
+    onOcr: (() -> Unit)? = null,
+    ocrProgress: Float? = null,
+    onOcrCancel: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -2315,7 +2339,40 @@ private fun ReaderFooter(
     ) {
         HorizontalDivider(color = colors.outlineVariant)
         if (noText) {
-            // Скан без текста: вместо главы, таймлайна и процентов — оригинал.
+            // Скан без текста: распознать или открыть оригинал.
+            if (ocrProgress != null) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.ocr_running, (ocrProgress * 100).toInt()),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    LinearProgressIndicator(
+                        progress = { ocrProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    )
+                    TextButton(onClick = onOcrCancel) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                }
+            } else if (onOcr != null) {
+                Button(
+                    onClick = onOcr,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 16.dp, bottom = 8.dp),
+                ) {
+                    Icon(Icons.Filled.DocumentScanner, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.ocr_scan))
+                }
+            }
             if (onOpenPdf != null) {
                 Button(
                     onClick = onOpenPdf,

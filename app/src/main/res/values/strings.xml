@@ -325,4 +325,13 @@
     <string name="note_new_title">Новая заметка</string>
     <string name="note_hint">Добавьте несколько строк</string>
     <string name="save">Сохранить</string>
+    <string name="ocr_scan">Распознать скан</string>
+    <string name="ocr_running">Распознавание… %1$d%%</string>
+    <string name="ocr_models_title">Модели OCR</string>
+    <string name="ocr_models_hint">Нужны для распознавания сканированных PDF (Indra, около 5,5 МБ)</string>
+    <string name="ocr_models_installed">Модели установлены</string>
+    <string name="ocr_models_missing">Модели не установлены</string>
+    <string name="ocr_models_import">Импортировать архив</string>
+    <string name="ocr_models_delete">Удалить модели</string>
+    <string name="ocr_models_imported">Модели OCR установлены</string>
 </resources>

@@ -1,0 +1,171 @@
+package ru.vtext.app.ocr
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import java.io.Closeable
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ru.vtext.app.data.BookRepository
+import ru.vtext.app.data.OcrModelStore
+import ru.vtext.app.domain.model.Book
+import ru.vtext.app.domain.model.Chapter
+
+/**
+ * Распознавание сканированной книги в фоне: страницы рендерятся `PdfRenderer`,
+ * читаются `IndraOcr`, складываются в главы и в EPUB.
+ */
+class OcrRunner(
+    private val context: Context,
+    private val repository: BookRepository,
+    private val models: OcrModelStore,
+    private val scope: CoroutineScope,
+) {
+
+    data class State(
+        val running: Boolean = false,
+        val bookId: String? = null,
+        val page: Int = 0,
+        val pageCount: Int = 0,
+        val error: String? = null,
+    ) {
+        val progress: Float
+            get() = if (pageCount > 0) (page.toFloat() / pageCount).coerceIn(0f, 1f) else 0f
+    }
+
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state.asStateFlow()
+    private var job: Job? = null
+
+    fun start(book: Book) {
+        if (job?.isActive == true) return
+        if (!models.isInstalled) {
+            _state.value = State(error = "Модели OCR не установлены")
+            return
+        }
+        job = scope.launch(Dispatchers.Default) {
+            _state.value = State(running = true, bookId = book.id)
+            try {
+                val pages = readPages(book)
+                if (pages.isEmpty()) {
+                    _state.value = State(error = "Не удалось прочитать страницы PDF")
+                    return@launch
+                }
+                // Колонтитулы, номера страниц и переносы — та же чистка, что
+                // при импорте PDF/TXT.
+                val cleaned = ru.vtext.app.domain.cleanup.ImportTextCleaner
+                    .cleanPages(pages)
+                    .pages
+                val chapters = cleaned
+                    .chunked(PAGES_PER_CHAPTER)
+                    .mapIndexed { index, chunk ->
+                        val first = index * PAGES_PER_CHAPTER + 1
+                        val last = first + chunk.size - 1
+                        Chapter(
+                            title = if (first == last) "Стр. $first" else "Стр. $first–$last",
+                            segments = chunk.filter { it.isNotBlank() },
+                        )
+                    }
+                    .filter { it.segments.isNotEmpty() }
+                if (chapters.isEmpty()) {
+                    _state.value = State(error = "На страницах не нашлось текста")
+                    return@launch
+                }
+                val saved = repository.saveOcrChapters(book, chapters)
+                repository.prepareEpub(saved)
+                _state.value = State()
+            } catch (cancel: CancellationException) {
+                _state.value = State()
+                throw cancel
+            } catch (error: Exception) {
+                _state.value = State(error = error.message ?: "ошибка распознавания")
+            }
+        }
+    }
+
+    fun cancel() {
+        job?.cancel()
+        job = null
+        _state.value = State()
+    }
+
+    private suspend fun readPages(book: Book): List<String> = withContext(Dispatchers.Default) {
+        val dir = repository.bookDir(book.id)
+        val local = File(dir, "source.pdf")
+        val descriptor = if (local.isFile) {
+            ParcelFileDescriptor.open(local, ParcelFileDescriptor.MODE_READ_ONLY)
+        } else {
+            val uri = book.sourceUri?.let(Uri::parse) ?: return@withContext emptyList()
+            context.contentResolver.openFileDescriptor(uri, "r")
+                ?: return@withContext emptyList()
+        }
+        val ocr = IndraOcr(
+            modelsDir = models.dir,
+            threads = Runtime.getRuntime().availableProcessors().coerceAtMost(4),
+        )
+        try {
+            Renderer(descriptor).use { renderer ->
+                _state.value = State(running = true, bookId = book.id, pageCount = renderer.pageCount)
+                val pages = ArrayList<String>(renderer.pageCount)
+                for (index in 0 until renderer.pageCount) {
+                    if (!isActive) break
+                    val bitmap = renderer.render(index, DPI)
+                    val gray = GrayImage.fromBitmap(bitmap)
+                    bitmap.recycle()
+                    val page = ocr.recognizePage(gray)
+                    pages += page.text
+                    _state.value = State(
+                        running = true,
+                        bookId = book.id,
+                        page = index + 1,
+                        pageCount = renderer.pageCount,
+                    )
+                }
+                pages
+            }
+        } finally {
+            ocr.close()
+        }
+    }
+
+    /** Обёртка над `PdfRenderer`: страница рендерится сразу в нужном масштабе. */
+    private class Renderer(private val descriptor: ParcelFileDescriptor) : Closeable {
+        private val renderer = PdfRenderer(descriptor)
+        val pageCount: Int get() = renderer.pageCount
+
+        fun render(index: Int, dpi: Int): Bitmap {
+            val page = renderer.openPage(index)
+            try {
+                val width = (page.width * dpi / 72f).toInt().coerceAtLeast(1)
+                val height = (page.height * dpi / 72f).toInt().coerceAtLeast(1)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(android.graphics.Color.WHITE)
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                return bitmap
+            } finally {
+                page.close()
+            }
+        }
+
+        override fun close() {
+            runCatching { renderer.close() }
+            runCatching { descriptor.close() }
+        }
+    }
+
+    private companion object {
+        const val DPI = 200
+        const val PAGES_PER_CHAPTER = 10
+    }
+}

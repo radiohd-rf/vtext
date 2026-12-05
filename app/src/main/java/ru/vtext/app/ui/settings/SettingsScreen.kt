@@ -53,6 +53,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -227,6 +229,8 @@ fun SettingsScreen(onBack: () -> Unit = {}, showBack: Boolean = true) {
             if (state.engineType == TtsEngineType.SILERO) {
                 sileroDictionarySection(state, viewModel, context)
             }
+
+            ocrModelsSection(context)
 
             aboutSection(
                 context = context,
@@ -899,6 +903,82 @@ private fun LazyListScope.sileroDictionarySection(
                 )
                 TextButton(onClick = { dictionaryLauncher.launch(arrayOf("text/plain", "*/*")) }) {
                     Text(stringResource(R.string.silero_dictionary_import))
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.ocrModelsSection(context: Context) {
+    sectionHeader(context.getString(R.string.ocr_models_title))
+    item(key = "ocr_models") {
+        val models = remember {
+            (context.applicationContext as VtextApp).container.ocrModels
+        }
+        var installed by remember { mutableStateOf(models.isInstalled) }
+        var importing by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
+        val scope = rememberCoroutineScope()
+        val picker = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                importing = true
+                error = null
+                scope.launch {
+                    runCatching { models.importZip(uri) }
+                        .onSuccess { installed = true }
+                        .onFailure { error = it.message ?: "не удалось прочитать архив" }
+                    importing = false
+                }
+            }
+        }
+        SettingsCard(selected = false, onClick = null) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(
+                    text = stringResource(
+                        if (installed) R.string.ocr_models_installed else R.string.ocr_models_missing,
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = stringResource(R.string.ocr_models_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                error?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (importing) {
+                    Text(
+                        text = "…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Row {
+                        TextButton(
+                            onClick = {
+                                picker.launch(arrayOf("application/zip", "application/octet-stream"))
+                            },
+                        ) {
+                            Text(stringResource(R.string.ocr_models_import))
+                        }
+                        if (installed) {
+                            TextButton(
+                                onClick = {
+                                    models.delete()
+                                    installed = false
+                                },
+                            ) {
+                                Text(stringResource(R.string.ocr_models_delete))
+                            }
+                        }
+                    }
                 }
             }
         }

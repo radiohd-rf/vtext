@@ -63,6 +63,11 @@ class AppContainer(application: Application, private val appScope: CoroutineScop
     val readingStats = ru.vtext.app.data.ReadingStatsStore(application)
     /** Последняя читаемая печатная книга — для мини-плеера «Читать». */
     val readingSession = ru.vtext.app.data.ReadingSessionStore(application)
+    /** Модели OCR сканов (Indra) и фоновое распознавание. */
+    val ocrModels = ru.vtext.app.data.OcrModelStore(application)
+    val ocrRunner: ru.vtext.app.ocr.OcrRunner by lazy {
+        ru.vtext.app.ocr.OcrRunner(application, repository, ocrModels, appScope)
+    }
 
     /** Кнопки громкости листают страницы, пока открыта читалка. */
     @Volatile

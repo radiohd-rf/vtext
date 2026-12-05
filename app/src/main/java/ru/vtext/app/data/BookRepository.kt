@@ -553,8 +553,25 @@ class BookRepository(private val context: Context) {
         }
     }
 
-    suspend fun loadBook(id: String): Book? = withContext(Dispatchers.IO) {
-        cache[id]?.let { cached ->
+    /**
+     * Сохраняет главы, полученные OCR сканированного PDF: книга остаётся PDF
+     * (для просмотра оригинала), но получает текст, главы и EPUB.
+     */
+    suspend fun saveOcrChapters(book: Book, chapters: List<Chapter>): Book =
+        withContext(Dispatchers.IO) {
+            val dir = bookDir(book.id)
+            val updated = book.copy(
+                chapters = chapters,
+                chapterCount = chapters.size,
+                noText = chapters.isEmpty(),
+            )
+            writeMeta(dir, updated)
+            writeChapters(dir, updated)
+            cache[book.id] = updated
+            updated
+        }
+
+    suspend fun loadBook(id: String): Book? = withContext(Dispatchers.IO) {        cache[id]?.let { cached ->
             // Книга из облака сначала живёт в кэше без глав — её надо разобрать.
             if (cached.kind == BookKind.AUDIO || cached.chapters.isNotEmpty()) {
                 return@withContext cached
