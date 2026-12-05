@@ -45,6 +45,12 @@ fun OcrOfferDialog(
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 }
+                Text(
+                    text = stringResource(R.string.ocr_offer_time),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
                 if (progress != null) {
                     LinearProgressIndicator(
                         progress = { progress },

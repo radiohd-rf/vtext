@@ -946,6 +946,19 @@ private fun LazyListScope.ocrModelsSection(context: Context) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (installed) {
+                    val megabytes = models.dir.walkTopDown()
+                        .filter { it.isFile }
+                        .sumOf { it.length() } / (1024.0 * 1024.0)
+                    Text(
+                        text = stringResource(
+                            R.string.ocr_models_size,
+                            "%.1f".format(megabytes),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 error?.let {
                     Text(
                         text = it,
