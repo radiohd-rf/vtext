@@ -20,7 +20,9 @@ object OcrChapterSplitter {
     private const val MAX_TITLE_LENGTH = 70
     private const val HEIGHT_FACTOR = 1.12f
     private const val MIN_CHAPTER_LINES = 2
-    private const val RUNNING_HEADER_SHARE = 0.3f
+    /** Сколько строк должно быть под заголовком, чтобы считать его настоящим. */
+    private const val MIN_BODY_LINES = 3
+    private const val RUNNING_HEADER_SHARE = 0.2f
     private const val PAGES_PER_CHAPTER_FALLBACK = 10
     private const val MAX_PAGE_NUMBER_LENGTH = 4
 
@@ -51,19 +53,35 @@ object OcrChapterSplitter {
         val flat = keptByPage.flatten()
         if (flat.isEmpty()) return emptyList()
 
-        val medianHeight = median(flat.map { it.box.height })
+        // Высота основного текста — по длинным строкам: подписи и колонцифры
+        // в медиану не попадают и не занижают планку.
+        val bodyLines = flat.filter { it.text.trim().length >= 30 }
+        val bodyHeight = median(
+            (if (bodyLines.size >= 20) bodyLines else flat).map { it.box.height },
+        )
         val isHeading = flat.map { line ->
             val text = line.text.trim()
-            text.length <= MAX_TITLE_LENGTH &&
-                line.box.height >= medianHeight * HEIGHT_FACTOR &&
+            val letters = text.filter { it.isLetter() }
+            val allCaps = letters.isNotEmpty() && letters.all { it.isUpperCase() }
+            // Заголовки в русских книгах почти всегда набраны капсом — это
+            // надёжнее высоты, которая на сканах «плавает».
+            allCaps &&
+                text.none { it.isDigit() } &&
+                text.length in 3..MAX_TITLE_LENGTH &&
+                line.box.height >= bodyHeight * HEIGHT_FACTOR &&
                 !endsSentence(text) &&
-                text.any { it.isLetter() }
+                !text.endsWith("-") && !text.endsWith("—")
         }
-        val headings = isHeading.indices.filter { isHeading[it] }
+        // Заголовок принимаем, только если под ним есть текст: короткие «главы»
+        // на технических страницах — это подписи и обрывки строк.
+        val headings = isHeading.indices
+            .filter { isHeading[it] }
+            .filter { index ->
+                val next = isHeading.indices.firstOrNull { it > index && isHeading[it] } ?: flat.size
+                next - index - 1 >= MIN_BODY_LINES
+            }
 
-        if (headings.size < 2 &&
-            !(headings.size == 1 && headings.first() >= MIN_CHAPTER_LINES)
-        ) {
+        if (headings.size < 2) {
             return keptByPage
                 .filter { it.isNotEmpty() }
                 .chunked(PAGES_PER_CHAPTER_FALLBACK)

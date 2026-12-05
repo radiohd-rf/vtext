@@ -21,10 +21,13 @@ class OcrChapterSplitterTest {
                 line("СКОРО ВЕСНА", 100f, 34f),
                 line("Первый абзац книги, он длинный и обычный.", 160f),
                 line("Второй абзац продолжает текст главы.", 200f),
+                line("Третий абзац заканчивает первую главу.", 240f),
             ),
             page(
                 line("ВТОРАЯ ЧАСТЬ", 100f, 34f),
                 line("Здесь начинается вторая часть книги.", 160f),
+                line("Её текст идёт дальше на этой странице.", 200f),
+                line("И заканчивается третьей строкой.", 240f),
             ),
         )
         val chapters = OcrChapterSplitter.split(pages)
@@ -79,11 +82,18 @@ class OcrChapterSplitterTest {
                 line("Ещё строка предисловия.", 140f),
                 line("ГЛАВА ПЕРВАЯ", 300f, 34f),
                 line("Текст первой главы.", 360f),
+                line("Вторая строка той же главы.", 400f),
+                line("Третья строка той же главы.", 440f),
+                line("ГЛАВА ВТОРАЯ", 700f, 34f),
+                line("Текст второй главы.", 760f),
+                line("Ещё строка второй главы.", 800f),
+                line("И ещё одна строка.", 840f),
             ),
         )
         val chapters = OcrChapterSplitter.split(pages)
-        assertEquals(2, chapters.size)
+        assertEquals(3, chapters.size)
         assertEquals("Начало", chapters[0].title)
         assertEquals("ГЛАВА ПЕРВАЯ", chapters[1].title)
+        assertEquals("ГЛАВА ВТОРАЯ", chapters[2].title)
     }
 }
