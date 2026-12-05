@@ -260,6 +260,7 @@ fun MyBooksScreen(
 
     state.ocrOffer?.let {
         OcrOfferDialog(
+            pages = state.ocrOfferPages,
             modelsReady = (context.applicationContext as ru.vtext.app.VtextApp)
                 .container.ocrModels.isInstalled,
             progress = state.ocrDownload,

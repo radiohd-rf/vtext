@@ -104,6 +104,8 @@ data class LibraryUiState(
     val error: String? = null,
     /** Скан без текстового слоя: предложить распознать сразу после импорта. */
     val ocrOffer: Book? = null,
+    /** Сколько страниц в скане — для оценки времени. */
+    val ocrOfferPages: Int = 0,
     /** Загрузка модели OCR: 0…1, null — не качаем. */
     val ocrDownload: Float? = null,
     val ocrError: String? = null,
@@ -182,6 +184,7 @@ internal fun LibrarySort.comparator(flags: Map<String, BookFlags>): Comparator<B
 private val collator: Collator = Collator.getInstance(Locale.forLanguageTag("ru-RU"))
 
 class LibraryViewModel(
+    private val context: android.content.Context,
     private val repository: BookRepository,
     private val progressStore: ProgressStore,
     private val playback: PlaybackCoordinator,
@@ -395,11 +398,30 @@ class LibraryViewModel(
                     flags = bookFlagsStore.all(),
                     error = lastError,
                     ocrOffer = scanned.firstOrNull(),
+                    ocrOfferPages = scanned.firstOrNull()?.let { countPages(it) } ?: 0,
                 )
             }
             refresh()
         }
     }
+
+    /** Число страниц PDF — для оценки времени распознавания. */
+    private fun countPages(book: Book): Int = runCatching {
+        val local = java.io.File(repository.bookDir(book.id), "source.pdf")
+        val descriptor = if (local.isFile) {
+            android.os.ParcelFileDescriptor.open(
+                local,
+                android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+            )
+        } else {
+            val uri = book.sourceUri?.let(android.net.Uri::parse) ?: return@runCatching 0
+            context.contentResolver.openFileDescriptor(uri, "r") ?: return@runCatching 0
+        }
+        android.graphics.pdf.PdfRenderer(descriptor).use { renderer ->
+            val pages = renderer.pageCount
+            pages
+        }
+    }.getOrDefault(0)
 
     /** Пользователь согласился распознать скан: при необходимости качаем модель. */
     fun acceptOcrOffer() {
@@ -741,6 +763,7 @@ class LibraryViewModel(
         const val RECENT_LIMIT = 10
 
         fun factory(
+            context: android.content.Context,
             repository: BookRepository,
             progressStore: ProgressStore,
             playback: PlaybackCoordinator,
@@ -758,6 +781,7 @@ class LibraryViewModel(
         ) = viewModelFactory {
             initializer {
                 LibraryViewModel(
+                    context,
                     repository,
                     progressStore,
                     playback,

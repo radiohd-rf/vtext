@@ -22,6 +22,7 @@ import ru.vtext.app.R
  */
 @Composable
 fun OcrOfferDialog(
+    pages: Int,
     modelsReady: Boolean,
     progress: Float?,
     error: String?,
@@ -40,6 +41,18 @@ fun OcrOfferDialog(
                 if (!modelsReady) {
                     Text(
                         text = stringResource(R.string.ocr_offer_needs_model),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                if (pages > 0) {
+                    Text(
+                        text = stringResource(
+                            R.string.ocr_offer_size,
+                            pages,
+                            (pages * 2 + 59) / 60,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp),

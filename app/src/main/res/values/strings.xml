@@ -345,4 +345,5 @@
     <string name="ocr_retry">Повторить</string>
     <string name="ocr_offer_time">Распознавание идёт в фоне: примерно 2 секунды на страницу.</string>
     <string name="ocr_models_size">Занято: %1$s МБ</string>
+    <string name="ocr_offer_size">В книге примерно %1$d страниц: распознавание займёт около %2$d мин.</string>
 </resources>

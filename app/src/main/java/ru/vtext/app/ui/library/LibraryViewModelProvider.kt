@@ -14,6 +14,7 @@ fun rememberLibraryViewModel(): LibraryViewModel {
     val context = LocalContext.current
     val container = (context.applicationContext as VtextApp).container
     val factory = LibraryViewModel.factory(
+        context = context.applicationContext,
         repository = container.repository,
         progressStore = container.progressStore,
         playback = container.playback,

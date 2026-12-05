@@ -1358,6 +1358,7 @@ fun ReaderScreen(
 
         if (ocrOffer) {
         OcrOfferDialog(
+            pages = 0,
             modelsReady = container.ocrModels.isInstalled,
             progress = ocrDownload,
             error = ocrError,

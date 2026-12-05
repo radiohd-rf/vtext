@@ -330,6 +330,7 @@ fun LibraryScreen(
 
     state.ocrOffer?.let {
         OcrOfferDialog(
+            pages = state.ocrOfferPages,
             modelsReady = container.ocrModels.isInstalled,
             progress = state.ocrDownload,
             error = state.ocrError,
