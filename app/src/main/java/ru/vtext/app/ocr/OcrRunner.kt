@@ -67,11 +67,7 @@ class OcrRunner(
                 val cleaned = ru.vtext.app.domain.cleanup.ImportTextCleaner
                     .cleanPages(pages.map { it.text })
                     .pages
-                val chapters = OcrChapterSplitter.split(
-                    pages.zip(cleaned).map { (page, text) ->
-                        if (text.isBlank()) emptyList<OcrLine>() else page.lines
-                    },
-                )
+                val chapters = OcrChapterSplitter.split(pages)
                 if (chapters.isEmpty()) {
                     _state.value = State(error = "На страницах не нашлось текста")
                     return@launch

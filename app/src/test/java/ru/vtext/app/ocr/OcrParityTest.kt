@@ -41,7 +41,9 @@ class OcrParityTest {
         }
         val gray = GrayImage(width, height, IntArray(bytes.size) { bytes[it].toInt() and 0xFF })
 
-        val ocr = IndraOcr(modelsDir, threads = 8)
+        // Без раскладки: тест сверяет базовый порт с Python, а метки блоков
+        // проверяет LayoutParityTest.
+        val ocr = IndraOcr(modelsDir, threads = 8, useLayout = false)
         val page = try {
             ocr.recognizePage(gray)
         } finally {

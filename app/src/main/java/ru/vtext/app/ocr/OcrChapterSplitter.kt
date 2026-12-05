@@ -26,7 +26,46 @@ object OcrChapterSplitter {
     private const val PAGES_PER_CHAPTER_FALLBACK = 10
     private const val MAX_PAGE_NUMBER_LENGTH = 4
 
-    fun split(pages: List<List<OcrLine>>): List<Chapter> {
+    fun split(pages: List<OcrPage>): List<Chapter> {
+        val fromLayout = splitByLayout(pages)
+        if (fromLayout != null) return fromLayout
+        val lines = pages.map { it.lines }
+        return splitByHeuristic(lines)
+    }
+
+    /** Главы по меткам `Section-Header` из `order.onnx`; null — меток нет. */
+    private fun splitByLayout(pages: List<OcrPage>): List<Chapter>? {
+        val labelled = pages.filter { it.labels.isNotEmpty() }
+        if (labelled.isEmpty()) return null
+        val headings = labelled.flatMap { page ->
+            page.lines.indices.filter { page.labels.getOrNull(it) == "Section-Header" }
+                .map { page to it }
+        }
+        if (headings.size < 2) return null
+        val chapters = ArrayList<Chapter>()
+        var currentTitle: String? = null
+        var buffer = ArrayList<OcrLine>()
+        fun flush() {
+            if (buffer.isEmpty()) return
+            val title = currentTitle ?: "Начало"
+            chapters += Chapter(title = title, segments = ParagraphBuilder.build(buffer))
+            buffer = ArrayList()
+        }
+        for (page in labelled) {
+            page.lines.forEachIndexed { index, line ->
+                if (page.labels.getOrNull(index) == "Section-Header") {
+                    flush()
+                    currentTitle = line.text.trim().ifBlank { "Глава ${chapters.size + 1}" }
+                } else {
+                    buffer += line
+                }
+            }
+        }
+        flush()
+        return chapters.filter { it.segments.isNotEmpty() }
+    }
+
+    private fun splitByHeuristic(pages: List<List<OcrLine>>): List<Chapter> {
         val nonEmpty = pages.filter { it.isNotEmpty() }
         if (nonEmpty.isEmpty()) return emptyList()
         val pageCount = nonEmpty.size

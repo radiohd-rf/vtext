@@ -12,7 +12,8 @@ class OcrChapterSplitterTest {
         text = text,
     )
 
-    private fun page(vararg lines: OcrLine): List<OcrLine> = lines.toList()
+    private fun page(vararg lines: OcrLine): OcrPage =
+        OcrPage(lines.toList(), ParagraphBuilder.build(lines.toList()))
 
     @Test
     fun splitsByTallShortLines() {

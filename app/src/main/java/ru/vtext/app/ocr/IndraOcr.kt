@@ -12,8 +12,13 @@ import org.json.JSONObject
 /** Строка, найденная и прочитанная OCR. */
 data class OcrLine(val box: LineBox, val text: String)
 
-/** Страница после OCR: строки в порядке чтения и собранные абзацы. */
-data class OcrPage(val lines: List<OcrLine>, val paragraphs: List<String>) {
+/** Страница после OCR: строки в порядке чтения, метки блоков и абзацы. */
+data class OcrPage(
+    val lines: List<OcrLine>,
+    val paragraphs: List<String>,
+    /** Метка блока каждой строки (`Section-Header`, `Footnote`…) или null без модели. */
+    val labels: List<String?> = emptyList(),
+) {
     val text: String get() = paragraphs.joinToString("\n\n")
 }
 
@@ -26,7 +31,12 @@ data class OcrPage(val lines: List<OcrLine>, val paragraphs: List<String>) {
  * `order.onnx` и языковая модель пока не перенесены — это следующие шаги,
  * см. `docs/SPEC-ocr.md`.
  */
-class IndraOcr(modelsDir: File, threads: Int = 4) : Closeable {
+class IndraOcr(
+    modelsDir: File,
+    threads: Int = 4,
+    /** Раскладка включается, только если рядом лежит `order.onnx`. */
+    useLayout: Boolean = true,
+) : Closeable {
 
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val options = OrtSession.SessionOptions().apply {
@@ -36,6 +46,8 @@ class IndraOcr(modelsDir: File, threads: Int = 4) : Closeable {
     private val det: OrtSession
     private val rec: OrtSession
     private val chars: List<String>
+    /** Раскладка (`order.onnx`), если она лежит рядом с моделями. */
+    private val layout: LayoutModel? = if (useLayout) LayoutModel(modelsDir, threads) else null
 
     init {
         require(modelsDir.isDirectory) { "нет папки с моделями: $modelsDir" }
@@ -46,6 +58,13 @@ class IndraOcr(modelsDir: File, threads: Int = 4) : Closeable {
 
     /** Страница целиком: строки в порядке чтения. */
     fun recognize(gray: GrayImage): List<OcrLine> {
+        val lines = recognizeUnordered(gray)
+        val order = ReadingOrder.xyCut(lines.map { it.box })
+        return order.map { lines[it] }
+    }
+
+    /** Строки как их нашёл детектор — без сортировки (для раскладки). */
+    private fun recognizeUnordered(gray: GrayImage): List<OcrLine> {
         val input = LineDetector.pageToInput(gray)
         val detBoxes = runDetector(input)
         if (detBoxes.isEmpty()) return emptyList()
@@ -60,17 +79,31 @@ class IndraOcr(modelsDir: File, threads: Int = 4) : Closeable {
             LineBox(x0, y0, x1, y1, box.score)
         }
 
-        val lines = pageBoxes.map { LineRecognizer.cropLine(gray, it) }
-        val texts = recognizeLines(lines)
-        val unordered = pageBoxes.mapIndexed { index, box -> OcrLine(box, texts[index]) }
-        val order = ReadingOrder.xyCut(pageBoxes)
-        return order.map { unordered[it] }
+        val crops = pageBoxes.map { LineRecognizer.cropLine(gray, it) }
+        val texts = recognizeLines(crops)
+        return pageBoxes.mapIndexed { index, box -> OcrLine(box, texts[index]) }
     }
 
-    /** Страница целиком: строки в порядке чтения и абзацы для EPUB. */
+    /**
+     * Страница целиком: строки в порядке чтения, без колонтитулов и сносок,
+     * с метками блоков (если есть `order.onnx`) и абзацами для EPUB.
+     */
     fun recognizePage(gray: GrayImage): OcrPage {
-        val lines = recognize(gray)
-        return OcrPage(lines, ParagraphBuilder.build(lines))
+        val raw = recognizeUnordered(gray)
+        val model = layout?.takeIf { it.isAvailable }
+        val analysis = model?.analyze(gray, raw)
+        val ordered = analysis?.order?.map { raw[it] } ?: run {
+            val order = ReadingOrder.xyCut(raw.map { it.box })
+            order.map { raw[it] }
+        }
+        val labels = analysis?.order?.map { analysis.labelOf(it) }
+        val keep = ordered.indices.filter { index ->
+            val label = labels?.getOrNull(index)
+            label != "Page-Header" && label != "Page-Footer" && label != "Footnote"
+        }
+        val lines = keep.map { ordered[it] }
+        val keptLabels = labels?.let { list -> keep.map { list[it] } }
+        return OcrPage(lines, ParagraphBuilder.build(lines), keptLabels ?: emptyList())
     }
 
     private fun runDetector(input: LineDetector.Input): List<LineBox> {
@@ -128,6 +161,7 @@ class IndraOcr(modelsDir: File, threads: Int = 4) : Closeable {
     }
 
     override fun close() {
+        layout?.close()
         det.close()
         rec.close()
         options.close()
