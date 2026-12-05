@@ -65,19 +65,13 @@ class OcrRunner(
                 // Колонтитулы, номера страниц и переносы — та же чистка, что
                 // при импорте PDF/TXT.
                 val cleaned = ru.vtext.app.domain.cleanup.ImportTextCleaner
-                    .cleanPages(pages)
+                    .cleanPages(pages.map { it.text })
                     .pages
-                val chapters = cleaned
-                    .chunked(PAGES_PER_CHAPTER)
-                    .mapIndexed { index, chunk ->
-                        val first = index * PAGES_PER_CHAPTER + 1
-                        val last = first + chunk.size - 1
-                        Chapter(
-                            title = if (first == last) "Стр. $first" else "Стр. $first–$last",
-                            segments = chunk.filter { it.isNotBlank() },
-                        )
-                    }
-                    .filter { it.segments.isNotEmpty() }
+                val chapters = OcrChapterSplitter.split(
+                    pages.zip(cleaned).map { (page, text) ->
+                        if (text.isBlank()) emptyList<OcrLine>() else page.lines
+                    },
+                )
                 if (chapters.isEmpty()) {
                     _state.value = State(error = "На страницах не нашлось текста")
                     return@launch
@@ -100,7 +94,7 @@ class OcrRunner(
         _state.value = State()
     }
 
-    private suspend fun readPages(book: Book): List<String> = withContext(Dispatchers.Default) {
+    private suspend fun readPages(book: Book): List<OcrPage> = withContext(Dispatchers.Default) {
         val dir = repository.bookDir(book.id)
         val local = File(dir, "source.pdf")
         val descriptor = if (local.isFile) {
@@ -117,14 +111,14 @@ class OcrRunner(
         try {
             Renderer(descriptor).use { renderer ->
                 _state.value = State(running = true, bookId = book.id, pageCount = renderer.pageCount)
-                val pages = ArrayList<String>(renderer.pageCount)
+                val pages = ArrayList<OcrPage>(renderer.pageCount)
                 for (index in 0 until renderer.pageCount) {
                     if (!isActive) break
                     val bitmap = renderer.render(index, DPI)
                     val gray = GrayImage.fromBitmap(bitmap)
                     bitmap.recycle()
                     val page = ocr.recognizePage(gray)
-                    pages += page.text
+                    pages += page
                     _state.value = State(
                         running = true,
                         bookId = book.id,
