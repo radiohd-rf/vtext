@@ -42,17 +42,16 @@ class OcrParityTest {
         val gray = GrayImage(width, height, IntArray(bytes.size) { bytes[it].toInt() and 0xFF })
 
         val ocr = IndraOcr(modelsDir, threads = 8)
-        val lines = try {
-            ocr.recognize(gray)
+        val page = try {
+            ocr.recognizePage(gray)
         } finally {
             ocr.close()
         }
+        val lines = page.lines
 
         val expected = JSONObject(File(fixtureDir, "indra.json").readText())
         val expectedText = expected.getString("text")
-        val gotText = lines
-            .sortedWith(compareBy({ it.box.y0 }, { it.box.x0 }))
-            .joinToString("\n") { it.text }
+        val gotText = page.text
 
         val cer = cer(normalize(gotText), normalize(expectedText))
         println("строк Kotlin: ${lines.size}, символов: ${gotText.length}")
@@ -69,6 +68,9 @@ class OcrParityTest {
     private fun normalize(text: String): String = text
         .lowercase()
         .replace("ё", "е")
+        // Переносы внутри слова («ра- боту») склеиваем с обеих сторон: наш
+        // пайплайн делает это сразу, Python оставляет дефис.
+        .replace(Regex("([а-яa-z])-\\s*([а-яa-z])"), "$1$2")
         .replace(Regex("[^а-яa-z0-9 ]+"), " ")
         .replace(Regex("\\s+"), " ")
         .trim()

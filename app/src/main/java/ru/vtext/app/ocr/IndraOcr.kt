@@ -9,15 +9,22 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import org.json.JSONObject
 
-/** РЎС‚СЂРѕРєР°, РЅР°Р№РґРµРЅРЅР°СЏ Рё РїСЂРѕС‡РёС‚Р°РЅРЅР°СЏ OCR. */
+/** Строка, найденная и прочитанная OCR. */
 data class OcrLine(val box: LineBox, val text: String)
 
+/** Страница после OCR: строки в порядке чтения и собранные абзацы. */
+data class OcrPage(val lines: List<OcrLine>, val paragraphs: List<String>) {
+    val text: String get() = paragraphs.joinToString("\n\n")
+}
+
 /**
- * РњРёРЅРёРјР°Р»СЊРЅС‹Р№ Р»РѕРєР°Р»СЊРЅС‹Р№ OCR РЅР° РјРѕРґРµР»СЏС… Indra: РґРµС‚РµРєС†РёСЏ СЃС‚СЂРѕРє + СЂР°СЃРїРѕР·РЅР°РІР°РЅРёРµ.
+ * Минимальный локальный OCR на моделях Indra: детекция строк, распознавание,
+ * порядок чтения и абзацы.
  *
- * РџРѕСЂС‚ `det_post.page_to_input/decode` Рё `rec_preproc.crop_line/pad_batch`
- * РёР· `indra_ocr`. Р Р°СЃРєР»Р°РґРєР°, РїРѕСЂСЏРґРѕРє С‡С‚РµРЅРёСЏ Рё СЏР·С‹РєРѕРІР°СЏ РјРѕРґРµР»СЊ РїРѕРєР° РЅРµ
- * РїРµСЂРµРЅРµСЃРµРЅС‹ вЂ” СЌС‚Рѕ СЃР»РµРґСѓСЋС‰РёРµ С€Р°РіРё (СЃРј. `docs/SPEC-ocr.md`).
+ * Порт `det_post.page_to_input/decode`, `rec_preproc.crop_line/pad_batch` и
+ * `order_post.order_xycut` из `indra_ocr`. Модель раскладки (`tsr_*`),
+ * `order.onnx` и языковая модель пока не перенесены — это следующие шаги,
+ * см. `docs/SPEC-ocr.md`.
  */
 class IndraOcr(modelsDir: File, threads: Int = 4) : Closeable {
 
@@ -31,13 +38,13 @@ class IndraOcr(modelsDir: File, threads: Int = 4) : Closeable {
     private val chars: List<String>
 
     init {
-        require(modelsDir.isDirectory) { "РЅРµС‚ РїР°РїРєРё СЃ РјРѕРґРµР»СЏРјРё: $modelsDir" }
+        require(modelsDir.isDirectory) { "нет папки с моделями: $modelsDir" }
         det = env.createSession(File(modelsDir, "det.onnx").absolutePath, options)
         rec = env.createSession(File(modelsDir, "rec.onnx").absolutePath, options)
         chars = readVocabulary(File(modelsDir, "meta.json"))
     }
 
-    /** РЎС‚СЂР°РЅРёС†Р° С†РµР»РёРєРѕРј: РґРµС‚РµРєС†РёСЏ СЃС‚СЂРѕРє Рё РёС… С‡С‚РµРЅРёРµ. */
+    /** Страница целиком: строки в порядке чтения. */
     fun recognize(gray: GrayImage): List<OcrLine> {
         val input = LineDetector.pageToInput(gray)
         val detBoxes = runDetector(input)
@@ -55,7 +62,15 @@ class IndraOcr(modelsDir: File, threads: Int = 4) : Closeable {
 
         val lines = pageBoxes.map { LineRecognizer.cropLine(gray, it) }
         val texts = recognizeLines(lines)
-        return pageBoxes.mapIndexed { index, box -> OcrLine(box, texts[index]) }
+        val unordered = pageBoxes.mapIndexed { index, box -> OcrLine(box, texts[index]) }
+        val order = ReadingOrder.xyCut(pageBoxes)
+        return order.map { unordered[it] }
+    }
+
+    /** Страница целиком: строки в порядке чтения и абзацы для EPUB. */
+    fun recognizePage(gray: GrayImage): OcrPage {
+        val lines = recognize(gray)
+        return OcrPage(lines, ParagraphBuilder.build(lines))
     }
 
     private fun runDetector(input: LineDetector.Input): List<LineBox> {
@@ -67,8 +82,7 @@ class IndraOcr(modelsDir: File, threads: Int = 4) : Closeable {
                 val outHeight = input.height / LineDetector.OUT_STRIDE
                 val outWidth = input.width / LineDetector.OUT_STRIDE
                 val flat = FloatArray(3 * outHeight * outWidth)
-                val buffer = output.floatBuffer
-                buffer.get(flat)
+                output.floatBuffer.get(flat)
                 LineDetector.decode(flat, outHeight, outWidth)
             }
         }
@@ -76,35 +90,32 @@ class IndraOcr(modelsDir: File, threads: Int = 4) : Closeable {
 
     private fun recognizeLines(lines: List<LineRecognizer.Line>): List<String> {
         val texts = arrayOfNulls<String>(lines.size)
+        if (lines.isEmpty()) return emptyList()
         val widths = lines.map { it.width }
         for (batch in LineRecognizer.widthBatches(widths)) {
             val batchLines = batch.map { lines[it] }
             val (data, lineWidths, width) = LineRecognizer.batchOf(batchLines)
             val height = batchLines.first().height
-            val realShape = longArrayOf(
+            val shape = longArrayOf(
                 batchLines.size.toLong(),
                 1,
                 height.toLong(),
                 width.toLong(),
             )
-            val ids = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), realShape)
-            val w = OnnxTensor.createTensor(
+            val ids = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), shape)
+            val widthsTensor = OnnxTensor.createTensor(
                 env,
                 LongBuffer.wrap(lineWidths),
                 longArrayOf(batchLines.size.toLong()),
             )
             ids.use { x ->
-                w.use { widthsTensor ->
-                    rec.run(mapOf("x" to x, "widths" to widthsTensor)).use { result ->
-                        val idsTensor = result.get("ids").orElseThrow() as OnnxTensor
-                        val lengthsTensor = result.get("lengths").orElseThrow() as OnnxTensor
-                        val idsValue = idsTensor.value
-                        val lengthsValue = lengthsTensor.value
-                        val rows = idsValue as Array<LongArray>
-                        val lengths = lengthsValue as LongArray
+                widthsTensor.use { w ->
+                    rec.run(mapOf("x" to x, "widths" to w)).use { result ->
+                        val idsRows = result.get("ids").orElseThrow().value as Array<LongArray>
+                        val lengths = result.get("lengths").orElseThrow().value as LongArray
                         batch.forEachIndexed { i, lineIndex ->
                             texts[lineIndex] = LineRecognizer.decodeTokens(
-                                rows[i],
+                                idsRows[i],
                                 lengths[i].toInt(),
                                 chars,
                             )

@@ -23,6 +23,38 @@ object OcrProbe {
     private const val LINES_PER_PAGE = 45
     private const val PAGES_IN_BOOK = 400
 
+    /**
+     * Полный пайплайн на странице `filesDir/ocr-probe/page.png`: рендер уже
+     * готов, поэтому это проверка Android-половины (Bitmap → серое) и порта
+     * целиком — с детекцией, распознаванием, порядком чтения и абзацами.
+     */
+    fun runPipeline(context: Context): String {
+        val dir = File(context.filesDir, "ocr-probe")
+        val pageFile = File(dir, "page.png")
+        if (!pageFile.isFile) {
+            return "Нет страницы: ${pageFile.absolutePath}\n" +
+                "Положить: adb push page.png /data/local/tmp/ и run-as … cp"
+        }
+        val bitmap = android.graphics.BitmapFactory.decodeFile(pageFile.absolutePath)
+            ?: return "Не удалось прочитать ${pageFile.name}"
+        val gray = ru.vtext.app.ocr.GrayImage.fromBitmap(bitmap)
+        bitmap.recycle()
+
+        val started = System.currentTimeMillis()
+        val page = ru.vtext.app.ocr.IndraOcr(dir, threads = 4).use { ocr ->
+            ocr.recognizePage(gray)
+        }
+        val elapsed = System.currentTimeMillis() - started
+
+        return buildString {
+            appendLine("Страница ${gray.width}×${gray.height}")
+            appendLine("Время полного пайплайна: $elapsed мс")
+            appendLine("Строк: ${page.lines.size}, абзацев: ${page.paragraphs.size}")
+            appendLine()
+            appendLine(page.text.take(700))
+        }
+    }
+
     fun run(context: Context, warmups: Int = 1, runs: Int = 3): String {
         val dir = File(context.filesDir, "ocr-probe")
         val detFile = File(dir, "det.onnx")

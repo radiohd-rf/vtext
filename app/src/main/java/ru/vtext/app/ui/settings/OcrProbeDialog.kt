@@ -86,7 +86,23 @@ fun OcrProbeDialog(onDismiss: () -> Unit) {
                     enabled = !running,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (running) "Считаю…" else "Запустить")
+                    Text(if (running) "Считаю…" else "Скорость моделей")
+                }
+                Button(
+                    onClick = {
+                        running = true
+                        scope.launch {
+                            result = withContext(Dispatchers.Default) {
+                                runCatching { OcrProbe.runPipeline(context) }
+                                    .getOrElse { "Ошибка: ${it.message}" }
+                            }
+                            running = false
+                        }
+                    },
+                    enabled = !running,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Пайплайн на странице")
                 }
             }
         }
