@@ -150,10 +150,15 @@ class OcrRunner(
         }
     }
 
-    /** Сколько воркеров брать: по одному на 4 ядра, не больше двух и не больше страниц. */
+    /**
+     * Сколько воркеров брать. Замер на 8 ядрах: 3 воркера по 2 потока дают
+     * 1,56× против одного на 4 потока, а 2 воркера по 3 потока — только 1,16×
+     * (модель плохо масштабируется внутри себя). Поэтому делим ядра на два
+     * потока на воркера, но не больше трёх воркеров и не больше страниц.
+     */
     private fun workerCount(pages: Int): Int {
         val cores = Runtime.getRuntime().availableProcessors()
-        return (cores / 4).coerceIn(1, 2).coerceAtMost(pages.coerceAtLeast(1))
+        return (cores / 2).coerceIn(1, 3).coerceAtMost(pages.coerceAtLeast(1))
     }
 
     /** Обёртка над `PdfRenderer`: страница рендерится сразу в нужном масштабе. */

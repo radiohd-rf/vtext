@@ -5,6 +5,10 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
 
@@ -46,10 +50,33 @@ object OcrProbe {
         }
         val elapsed = System.currentTimeMillis() - started
 
+        // Замер: одна страница подряд и та же работа в нескольких воркерах.
+        fun runSequential(copies: Int, threads: Int) = kotlin.system.measureTimeMillis {
+            repeat(copies) {
+                ru.vtext.app.ocr.IndraOcr(dir, threads = threads).use { it.recognizePage(gray) }
+            }
+        }
+        fun runParallel(copies: Int, threads: Int) = kotlin.system.measureTimeMillis {
+            runBlocking {
+                (0 until copies).map {
+                    async(Dispatchers.Default) {
+                        ru.vtext.app.ocr.IndraOcr(dir, threads = threads).use { it.recognizePage(gray) }
+                    }
+                }.awaitAll()
+            }
+        }
+        val sequential = runSequential(3, 4)
+        val twoWorkers = runParallel(3, 3)
+        val threeWorkers = runParallel(3, 2)
+
         return buildString {
             appendLine("Страница ${gray.width}×${gray.height}")
             appendLine("Время полного пайплайна: $elapsed мс")
             appendLine("Строк: ${page.lines.size}, абзацев: ${page.paragraphs.size}")
+            appendLine()
+            appendLine("3 страницы, 1 воркер × 4 потока: $sequential мс")
+            appendLine("3 страницы, 2 воркера × 3 потока: $twoWorkers мс (${"%.2f".format(sequential.toDouble() / twoWorkers.coerceAtLeast(1))}×)")
+            appendLine("3 страницы, 3 воркера × 2 потока: $threeWorkers мс (${"%.2f".format(sequential.toDouble() / threeWorkers.coerceAtLeast(1))}×)")
             appendLine()
             appendLine(page.text.take(700))
         }

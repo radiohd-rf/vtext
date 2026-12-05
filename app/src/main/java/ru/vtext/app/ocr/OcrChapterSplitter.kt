@@ -37,29 +37,48 @@ object OcrChapterSplitter {
     private fun splitByLayout(pages: List<OcrPage>): List<Chapter>? {
         val labelled = pages.filter { it.labels.isNotEmpty() }
         if (labelled.isEmpty()) return null
-        val headings = labelled.flatMap { page ->
-            page.lines.indices
-                .filter { page.labels.getOrNull(it) == "Section-Header" }
-                .filter { looksLikeHeading(page.lines[it].text) }
-                .map { page to it }
+        // Настоящие заголовки: метка модели плюс проверка вида текста.
+        // Мусорные «Section-Header» с чертежей (латиница, обрывки) не считаем
+        // ни при подсчёте, ни при резке.
+        val accepted = labelled.map { page ->
+            page.lines.indices.filter { index ->
+                page.labels.getOrNull(index) == "Section-Header" &&
+                    looksLikeHeading(page.lines[index].text)
+            }.toSet()
         }
-        if (headings.size < 2) return null
+        if (accepted.sumOf { it.size } < 2) return null
         val chapters = ArrayList<Chapter>()
         var currentTitle: String? = null
         var buffer = ArrayList<OcrLine>()
+        // Заголовок уже прочитан, но тела под ним ещё нет: вторая строка
+        // заголовка продолжает название, а не начинает новую главу.
+        var headingPending = false
         fun flush() {
             if (buffer.isEmpty()) return
             val title = currentTitle ?: "Начало"
             chapters += Chapter(title = title, segments = ParagraphBuilder.build(buffer))
             buffer = ArrayList()
         }
-        for (page in labelled) {
+        labelled.forEachIndexed { pageIndex, page ->
             page.lines.forEachIndexed { index, line ->
-                if (page.labels.getOrNull(index) == "Section-Header") {
-                    flush()
-                    currentTitle = line.text.trim().ifBlank { "Глава ${chapters.size + 1}" }
+                if (index in accepted[pageIndex]) {
+                    val text = line.text.trim()
+                    when {
+                        buffer.isNotEmpty() -> {
+                            flush()
+                            currentTitle = text.ifBlank { "Глава ${chapters.size + 1}" }
+                        }
+                        headingPending && !currentTitle.isNullOrEmpty() -> {
+                            currentTitle = "$currentTitle $text".trim()
+                        }
+                        else -> {
+                            currentTitle = text.ifBlank { "Глава ${chapters.size + 1}" }
+                        }
+                    }
+                    headingPending = true
                 } else {
                     buffer += line
+                    if (line.text.isNotBlank()) headingPending = false
                 }
             }
         }
@@ -172,17 +191,22 @@ object OcrChapterSplitter {
 
 
     /**
-     * Похоже ли на заголовок: минимум два слова и шесть букв, не мусор
-     * из подписей чертежей (латиница/цифры), не подпись рисунка и не обрывок
-     * слова с переносом.
+     * Похоже ли на заголовок: начинается с заглавной, минимум шесть букв,
+     * не мусор из подписей чертежей (латиница/цифры), не подпись рисунка
+     * и не обрывок слова с переносом.
+     *
+     * Требование «с заглавной» отсекает продолжения заголовка и подписи
+     * («нарнасов с», «ментов и температурные»), а короткие обрывки («у», «CZO»)
+     * отсекает минимум букв. Одно слово допускается: «ВВЕДЕНИЕ» — тоже глава.
      */
     private fun looksLikeHeading(text: String): Boolean {
-        val words = text.split(' ').filter { it.any { c -> c.isLetter() } }
         val letters = text.count { it.isLetter() }
         val latin = text.count { it in 'A'..'Z' || it in 'a'..'z' }
         val digits = text.count { it.isDigit() }
         val lower = text.lowercase()
-        if (words.size < 2 || letters < 6) return false
+        val firstLetter = text.firstOrNull { it.isLetter() } ?: return false
+        if (letters < 6) return false
+        if (!firstLetter.isUpperCase()) return false
         if (latin * 2 > letters) return false
         if (digits * 10 > text.length * 3) return false
         if (text.endsWith("-") || text.endsWith("—")) return false

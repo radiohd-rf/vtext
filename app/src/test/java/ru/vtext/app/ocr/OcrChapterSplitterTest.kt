@@ -1,6 +1,7 @@
 package ru.vtext.app.ocr
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -150,9 +151,12 @@ class OcrChapterSplitterTest {
             labels = listOf("Section-Header", "Section-Header", "Text", "Text", "Text"),
         )
         val chapters = OcrChapterSplitter.split(listOf(first, second))
-        assertEquals(2, chapters.size)
-        assertEquals("НАСТОЯЩИЙ ЗАГОЛОВОК", chapters[0].title)
-        assertEquals("ВТОРОЙ ЗАГОЛОВОК", chapters[1].title)
+        val titles = chapters.map { it.title }
+        // Мусор остаётся в тексте, но глав из него не делаем.
+        assertFalse("TELEETTEE(EERET" in titles)
+        assertFalse("Рис. 7. План конструкций" in titles)
+        assertTrue("НАСТОЯЩИЙ ЗАГОЛОВОК" in titles)
+        assertTrue("ВТОРОЙ ЗАГОЛОВОК" in titles)
     }
 
     @Test
@@ -181,5 +185,64 @@ class OcrChapterSplitterTest {
         assertEquals(3, chapters.size)
         assertEquals("Примечания", chapters.last().title)
         assertEquals(2, chapters.last().segments.size)
+    }
+
+    @Test
+    fun junkHeadingBetweenParagraphsDoesNotSplitChapter() {
+        val page = OcrPage(
+            lines = listOf(
+                line("НАЧАЛО КНИГИ", 90f, 34f),
+                line("Первый абзац текста книги.", 150f),
+                line("Второй абзац текста книги.", 190f),
+                line("CZO", 230f, 34f),
+                line("Третий абзац текста книги.", 290f),
+                line("Четвёртый абзац текста книги.", 330f),
+            ),
+            paragraphs = emptyList(),
+            labels = listOf("Section-Header", "Text", "Text", "Section-Header", "Text", "Text"),
+        )
+        val first = OcrPage(
+            lines = listOf(
+                line("ПЕРВАЯ ЧАСТЬ", 90f, 34f),
+                line("Текст первой части книги.", 150f),
+                line("Ещё строка первой части.", 190f),
+            ),
+            paragraphs = emptyList(),
+            labels = listOf("Section-Header", "Text", "Text"),
+        )
+        val chapters = OcrChapterSplitter.split(listOf(page, first))
+        assertEquals(2, chapters.size)
+        assertEquals("НАЧАЛО КНИГИ", chapters[0].title)
+        assertTrue(chapters[0].segments.any { it.contains("Третий абзац") })
+        assertEquals("ПЕРВАЯ ЧАСТЬ", chapters[1].title)
+    }
+
+    @Test
+    fun joinsTwoLineHeading() {
+        val first = OcrPage(
+            lines = listOf(
+                line("ВЫСОТНЫЕ", 80f, 40f),
+                line("ЗДАНИЯ МОСКВЫ", 130f, 36f),
+                line("Текст первой главы книги.", 200f),
+                line("Ещё строка первой главы.", 240f),
+                line("И последняя строка главы.", 280f),
+            ),
+            paragraphs = emptyList(),
+            labels = listOf("Section-Header", "Section-Header", "Text", "Text", "Text"),
+        )
+        val second = OcrPage(
+            lines = listOf(
+                line("ВТОРАЯ ЧАСТЬ", 80f, 36f),
+                line("Текст второй части книги.", 200f),
+                line("Ещё строка второй части.", 240f),
+                line("И последняя строка части.", 280f),
+            ),
+            paragraphs = emptyList(),
+            labels = listOf("Section-Header", "Text", "Text", "Text"),
+        )
+        val chapters = OcrChapterSplitter.split(listOf(first, second))
+        assertEquals(2, chapters.size)
+        assertEquals("ВЫСОТНЫЕ ЗДАНИЯ МОСКВЫ", chapters[0].title)
+        assertEquals("ВТОРАЯ ЧАСТЬ", chapters[1].title)
     }
 }
