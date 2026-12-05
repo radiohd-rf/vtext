@@ -126,6 +126,13 @@
 
 Оценка: 3–5 дней, риск — шум детектора на сканах.
 
+**Сделано (2026-12-05):** `ocr/LayoutModel.kt` (features, thumbs, `order.onnx`,
+кластеризация `same`), `IndraOcr` включает раскладку при наличии `order.onnx`
+и выбрасывает `Page-Header`/`Page-Footer`/`Footnote`, `OcrChapterSplitter` режет
+по `Section-Header`. Сверка с Python: 5 из 5 блоков с теми же метками.
+Архив моделей — 7,82 МБ с `order.onnx`.
+
+
 ### Откат
 
 Всё изолировано: зависимость в `build.gradle.kts`, экран пробы, модуль

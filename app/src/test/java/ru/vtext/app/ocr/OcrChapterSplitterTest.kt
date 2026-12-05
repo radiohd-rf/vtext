@@ -97,4 +97,31 @@ class OcrChapterSplitterTest {
         assertEquals("ГЛАВА ПЕРВАЯ", chapters[1].title)
         assertEquals("ГЛАВА ВТОРАЯ", chapters[2].title)
     }
+
+    @Test
+    fun splitsBySectionHeaderLabels() {
+        val first = OcrPage(
+            lines = listOf(
+                line("ПЕРВАЯ ЧАСТЬ", 100f, 34f),
+                line("Текст первой части идёт здесь.", 160f),
+                line("И продолжается на этой странице.", 200f),
+            ),
+            paragraphs = emptyList(),
+            labels = listOf("Section-Header", "Text", "Text"),
+        )
+        val second = OcrPage(
+            lines = listOf(
+                line("ВТОРАЯ ЧАСТЬ", 100f, 34f),
+                line("Текст второй части.", 160f),
+                line("Ещё строка второй части.", 200f),
+            ),
+            paragraphs = emptyList(),
+            labels = listOf("Section-Header", "Text", "Text"),
+        )
+        val chapters = OcrChapterSplitter.split(listOf(first, second))
+        assertEquals(2, chapters.size)
+        assertEquals("ПЕРВАЯ ЧАСТЬ", chapters[0].title)
+        assertEquals("ВТОРАЯ ЧАСТЬ", chapters[1].title)
+        assertTrue(chapters[0].segments.first().contains("Текст первой части"))
+    }
 }
