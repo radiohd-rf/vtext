@@ -328,9 +328,17 @@ fun LibraryScreen(
         }
     }
 
-    pendingDelete?.let { book ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
+    state.ocrOffer?.let {
+        OcrOfferDialog(
+            modelsReady = container.ocrModels.isInstalled,
+            progress = state.ocrDownload,
+            error = state.ocrError,
+            onAccept = viewModel::acceptOcrOffer,
+            onDismiss = viewModel::dismissOcrOffer,
+        )
+    }
+
+    pendingDelete?.let { book ->        AlertDialog(            onDismissRequest = { pendingDelete = null },
             title = { Text(stringResource(R.string.delete_book)) },
             text = { Text(stringResource(R.string.delete_book_message, book.title)) },
             confirmButton = {

@@ -73,6 +73,7 @@ import ru.vtext.app.domain.model.BookKind
 import ru.vtext.app.domain.model.TextPreset
 import ru.vtext.app.ui.components.BookCover
 import ru.vtext.app.ui.library.LibraryViewModel
+import ru.vtext.app.ui.library.OcrOfferDialog
 import ru.vtext.app.ui.library.ReadingPosition
 import ru.vtext.app.ui.library.StatsCard
 import ru.vtext.app.ui.library.rememberLibraryViewModel
@@ -254,6 +255,17 @@ fun MyBooksScreen(
                 showAddSheet = false
                 showYandexDialog = true
             },
+        )
+    }
+
+    state.ocrOffer?.let {
+        OcrOfferDialog(
+            modelsReady = (context.applicationContext as ru.vtext.app.VtextApp)
+                .container.ocrModels.isInstalled,
+            progress = state.ocrDownload,
+            error = state.ocrError,
+            onAccept = viewModel::acceptOcrOffer,
+            onDismiss = viewModel::dismissOcrOffer,
         )
     }
 

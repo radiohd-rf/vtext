@@ -334,4 +334,13 @@
     <string name="ocr_models_import">Импортировать архив</string>
     <string name="ocr_models_delete">Удалить модели</string>
     <string name="ocr_models_imported">Модели OCR установлены</string>
+    <string name="ocr_offer_title">Нет текстового слоя</string>
+    <string name="ocr_offer_text">Это скан: в файле нет текста, читать и слушать его нельзя. Распознать?</string>
+    <string name="ocr_offer_needs_model">Для этого нужно скачать модель распознавания (~5 МБ).</string>
+    <string name="ocr_offer_accept">Скачать и распознать</string>
+    <string name="ocr_offer_accept_ready">Распознать</string>
+    <string name="ocr_offer_later">Позже</string>
+    <string name="ocr_download_progress">Загрузка модели: %1$d%%</string>
+    <string name="ocr_download_error">Не удалось скачать модель</string>
+    <string name="ocr_retry">Повторить</string>
 </resources>

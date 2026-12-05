@@ -102,6 +102,11 @@ data class LibraryUiState(
     /** Статистика чтения: сегодня, дни месяца, серия. */
     val stats: LibraryStats? = null,
     val error: String? = null,
+    /** Скан без текстового слоя: предложить распознать сразу после импорта. */
+    val ocrOffer: Book? = null,
+    /** Загрузка модели OCR: 0…1, null — не качаем. */
+    val ocrDownload: Float? = null,
+    val ocrError: String? = null,
 ) {
     /** Личная полка: локальные книги и добавленные из каталога. */
     val myBooks: List<Book>
@@ -189,6 +194,8 @@ class LibraryViewModel(
     private val textDownloads: TextDownloadManager,
     private val readingStats: ReadingStatsStore,
     private val readingSession: ru.vtext.app.data.ReadingSessionStore,
+    private val ocrModels: ru.vtext.app.data.OcrModelStore,
+    private val ocrRunner: ru.vtext.app.ocr.OcrRunner,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -350,6 +357,7 @@ class LibraryViewModel(
             val tasks = uris.mapIndexed { index, _ -> ImportTask(index, BookKind.TEXT) }
             _state.update { it.copy(imports = tasks, error = null) }
             var lastError: String? = null
+            val scanned = ArrayList<Book>()
             uris.forEachIndexed { index, uri ->
                 try {
                     val imported = repository.importWithProgress(uri, preset) { percent ->
@@ -363,6 +371,7 @@ class LibraryViewModel(
                     }
                     // Новая книга сразу становится «открытой» на главной.
                     bookFlagsStore.markOpened(imported.id)
+                    if (imported.noText) scanned += imported
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (error: Throwable) {
@@ -385,10 +394,41 @@ class LibraryViewModel(
                     loading = false,
                     flags = bookFlagsStore.all(),
                     error = lastError,
+                    ocrOffer = scanned.firstOrNull(),
                 )
             }
             refresh()
         }
+    }
+
+    /** Пользователь согласился распознать скан: при необходимости качаем модель. */
+    fun acceptOcrOffer() {
+        val book = _state.value.ocrOffer ?: return
+        viewModelScope.launch {
+            try {
+                if (!ocrModels.isInstalled) {
+                    _state.update { it.copy(ocrDownload = 0f, ocrError = null) }
+                    ocrModels.download { percent ->
+                        _state.update { state -> state.copy(ocrDownload = percent) }
+                    }
+                }
+                _state.update { it.copy(ocrOffer = null, ocrDownload = null, ocrError = null) }
+                ocrRunner.start(book)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        ocrDownload = null,
+                        ocrError = error.message ?: "не удалось скачать модель",
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissOcrOffer() {
+        _state.update { it.copy(ocrOffer = null, ocrDownload = null, ocrError = null) }
     }
 
     /**
@@ -713,6 +753,8 @@ class LibraryViewModel(
             textDownloads: TextDownloadManager,
             readingStats: ReadingStatsStore,
             readingSession: ru.vtext.app.data.ReadingSessionStore,
+            ocrModels: ru.vtext.app.data.OcrModelStore,
+            ocrRunner: ru.vtext.app.ocr.OcrRunner,
         ) = viewModelFactory {
             initializer {
                 LibraryViewModel(
@@ -728,6 +770,8 @@ class LibraryViewModel(
                     textDownloads,
                     readingStats,
                     readingSession,
+                    ocrModels,
+                    ocrRunner,
                 )
             }
         }

@@ -150,6 +150,7 @@ import ru.vtext.app.R
 import ru.vtext.app.ui.components.CircleArrowButton
 import ru.vtext.app.VtextApp
 import ru.vtext.app.data.Bookmark
+import ru.vtext.app.ui.library.OcrOfferDialog
 import ru.vtext.app.data.ReaderSettingsStore
 import android.view.WindowManager
 import androidx.compose.foundation.border
@@ -224,6 +225,10 @@ fun ReaderScreen(
     }
 
     var noteSheet by remember { mutableStateOf<NoteSheetState?>(null) }
+    // Предложение скачать модель OCR, если пользователь нажал «Распознать скан».
+    var ocrOffer by remember { mutableStateOf(false) }
+    var ocrDownload by remember { mutableStateOf<Float?>(null) }
+    var ocrError by remember { mutableStateOf<String?>(null) }
     var showToc by remember { mutableStateOf(false) }
     var showBookmarks by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -1255,8 +1260,15 @@ fun ReaderScreen(
                             ?.getOrNull(state.chapterIndex)?.page ?: -1
                         onOpenPdf(page)
                     },
-                    onOcr = if (container.ocrModels.isInstalled && state.book != null) {
-                        { container.ocrRunner.start(state.book!!) }
+                    onOcr = if (state.book != null) {
+                        {
+                            val book = state.book
+                            if (book != null && container.ocrModels.isInstalled) {
+                                container.ocrRunner.start(book)
+                            } else {
+                                ocrOffer = true
+                            }
+                        }
                     } else {
                         null
                     },
@@ -1344,7 +1356,43 @@ fun ReaderScreen(
             )
         }
 
-        if (showBookmarks) {
+        if (ocrOffer) {
+        OcrOfferDialog(
+            modelsReady = container.ocrModels.isInstalled,
+            progress = ocrDownload,
+            error = ocrError,
+            onAccept = {
+                val book = state.book
+                if (book != null) {
+                    scope.launch {
+                        try {
+                            if (!container.ocrModels.isInstalled) {
+                                ocrDownload = 0f
+                                container.ocrModels.download { percent ->
+                                    ocrDownload = percent
+                                }
+                            }
+                            ocrOffer = false
+                            ocrDownload = null
+                            container.ocrRunner.start(book)
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (error: Throwable) {
+                            ocrDownload = null
+                            ocrError = error.message ?: "не удалось скачать модель"
+                        }
+                    }
+                }
+            },
+            onDismiss = {
+                ocrOffer = false
+                ocrDownload = null
+                ocrError = null
+            },
+        )
+    }
+
+    if (showBookmarks) {
             val bookmarkSegment = (currentItem as? ReaderItem.Paragraph)?.segmentIndex
                 ?: state.segmentIndex
             val alreadyBookmarked = state.bookmarks.any {

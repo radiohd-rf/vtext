@@ -27,11 +27,51 @@ class OcrModelStore(context: Context) {
     /** Распаковывает zip с моделями (файлы могут лежать в корне или в одной папке). */
     suspend fun importZip(uri: android.net.Uri, onProgress: (Float) -> Unit = {}) =
         withContext(Dispatchers.IO) {
+            val input = appContext.contentResolver.openInputStream(uri)
+                ?: throw IOException("не удалось открыть архив")
+            extract(input, onProgress)
+        }
+
+    /** Скачивает архив моделей из GitHub Releases и распаковывает. */
+    suspend fun download(onProgress: (Float) -> Unit = {}) = withContext(Dispatchers.IO) {
+        val target = java.io.File(appContext.cacheDir, "ocr-models.zip")
+        var connection: java.net.HttpURLConnection? = null
+        try {
+            connection = (java.net.URL(MODELS_URL).openConnection() as java.net.HttpURLConnection)
+                .apply {
+                    connectTimeout = 20_000
+                    readTimeout = 60_000
+                    instanceFollowRedirects = true
+                }
+            connection.connect()
+            if (connection.responseCode !in 200..299) {
+                throw IOException("сервер ответил ${connection.responseCode}")
+            }
+            val total = connection.contentLengthLong
+            connection.inputStream.use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var copied = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        copied += read
+                        if (total > 0) onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
+                    }
+                }
+            }
+            target.inputStream().use { extract(it, onProgress) }
+        } finally {
+            target.delete()
+            connection?.disconnect()
+        }
+    }
+
+    private fun extract(input: java.io.InputStream, onProgress: (Float) -> Unit) {
             val staging = File(appContext.filesDir, "ocr.import")
             staging.deleteRecursively()
             staging.mkdirs()
-            val input = appContext.contentResolver.openInputStream(uri)
-                ?: throw IOException("не удалось открыть архив")
             input.use { stream ->
                 ZipInputStream(stream.buffered()).use { zip ->
                     var entry = zip.nextEntry
@@ -39,10 +79,10 @@ class OcrModelStore(context: Context) {
                         val name = entry.name.replace('\\', '/')
                         val relative = if (name.contains('/')) name.substringAfter('/') else name
                         if (!entry.isDirectory && relative.isNotBlank()) {
-                            val target = File(staging, relative)
-                            if (target.canonicalFile.startsWith(staging.canonicalFile)) {
-                                target.parentFile?.mkdirs()
-                                target.outputStream().use { output -> zip.copyTo(output) }
+                            val file = File(staging, relative)
+                            if (file.canonicalFile.startsWith(staging.canonicalFile)) {
+                                file.parentFile?.mkdirs()
+                                file.outputStream().use { output -> zip.copyTo(output) }
                             }
                         }
                         zip.closeEntry()
@@ -62,15 +102,18 @@ class OcrModelStore(context: Context) {
                 staging.deleteRecursively()
                 throw IOException("в архиве нет: ${missing.joinToString()}")
             }
-            dir.deleteRecursively()
-            if (!staging.renameTo(dir)) {
-                staging.copyRecursively(dir, overwrite = true)
+            val destination = File(appContext.filesDir, "ocr")
+            destination.deleteRecursively()
+            if (!staging.renameTo(destination)) {
+                staging.copyRecursively(destination, overwrite = true)
                 staging.deleteRecursively()
             }
             onProgress(1f)
-        }
+    }
 
     private companion object {
+        const val MODELS_URL =
+            "https://github.com/radiohd-rf/vtext/releases/download/ocr-models-v1/indra-ru.zip"
         val REQUIRED = listOf("det.onnx", "rec.onnx", "meta.json")
     }
 }

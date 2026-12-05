@@ -26,6 +26,8 @@ fun rememberLibraryViewModel(): LibraryViewModel {
         textDownloads = container.textDownloads,
         readingStats = container.readingStats,
         readingSession = container.readingSession,
+        ocrModels = container.ocrModels,
+        ocrRunner = container.ocrRunner,
     )
     // Один VM на Activity: вкладки и экран списка «Все книги» видят одно состояние.
     val owner = context as? androidx.activity.ComponentActivity
