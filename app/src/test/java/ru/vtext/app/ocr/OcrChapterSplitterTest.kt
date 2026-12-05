@@ -124,4 +124,62 @@ class OcrChapterSplitterTest {
         assertEquals("ВТОРАЯ ЧАСТЬ", chapters[1].title)
         assertTrue(chapters[0].segments.first().contains("Текст первой части"))
     }
+
+    @Test
+    fun ignoresJunkSectionHeaders() {
+        val first = OcrPage(
+            lines = listOf(
+                line("TELEETTEE(EERET", 90f, 30f),
+                line("НАСТОЯЩИЙ ЗАГОЛОВОК", 140f, 34f),
+                line("Текст первой главы книги.", 200f),
+                line("Ещё одна строка текста главы.", 240f),
+                line("И третья строка текста.", 280f),
+            ),
+            paragraphs = emptyList(),
+            labels = listOf("Section-Header", "Section-Header", "Text", "Text", "Text"),
+        )
+        val second = OcrPage(
+            lines = listOf(
+                line("Рис. 7. План конструкций", 90f, 30f),
+                line("ВТОРОЙ ЗАГОЛОВОК", 140f, 34f),
+                line("Текст второй главы книги.", 200f),
+                line("Ещё одна строка текста.", 240f),
+                line("И последняя строка текста.", 280f),
+            ),
+            paragraphs = emptyList(),
+            labels = listOf("Section-Header", "Section-Header", "Text", "Text", "Text"),
+        )
+        val chapters = OcrChapterSplitter.split(listOf(first, second))
+        assertEquals(2, chapters.size)
+        assertEquals("НАСТОЯЩИЙ ЗАГОЛОВОК", chapters[0].title)
+        assertEquals("ВТОРОЙ ЗАГОЛОВОК", chapters[1].title)
+    }
+
+    @Test
+    fun keepsFootnotesInSeparateChapter() {
+        val first = OcrPage(
+            lines = listOf(
+                line("ПЕРВАЯ ЧАСТЬ", 90f, 34f),
+                line("Текст первой части книги.", 150f),
+                line("Ещё строка первой части.", 190f),
+            ),
+            paragraphs = emptyList(),
+            labels = listOf("Section-Header", "Text", "Text"),
+            footnotes = listOf("* Сноска про источники."),
+        )
+        val second = OcrPage(
+            lines = listOf(
+                line("ВТОРАЯ ЧАСТЬ", 90f, 34f),
+                line("Текст второй части книги.", 150f),
+                line("Ещё строка второй части.", 190f),
+            ),
+            paragraphs = emptyList(),
+            labels = listOf("Section-Header", "Text", "Text"),
+            footnotes = listOf("** Вторая сноска."),
+        )
+        val chapters = OcrChapterSplitter.split(listOf(first, second))
+        assertEquals(3, chapters.size)
+        assertEquals("Примечания", chapters.last().title)
+        assertEquals(2, chapters.last().segments.size)
+    }
 }

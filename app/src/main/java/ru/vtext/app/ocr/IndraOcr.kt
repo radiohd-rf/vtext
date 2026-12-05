@@ -18,6 +18,8 @@ data class OcrPage(
     val paragraphs: List<String>,
     /** Метка блока каждой строки (`Section-Header`, `Footnote`…) или null без модели. */
     val labels: List<String?> = emptyList(),
+    /** Сноски и примечания со страницы — отдельно от текста. */
+    val footnotes: List<String> = emptyList(),
 ) {
     val text: String get() = paragraphs.joinToString("\n\n")
 }
@@ -97,13 +99,22 @@ class IndraOcr(
             order.map { raw[it] }
         }
         val labels = analysis?.order?.map { analysis.labelOf(it) }
-        val keep = ordered.indices.filter { index ->
+        val kept = ordered.indices.filter { index ->
             val label = labels?.getOrNull(index)
             label != "Page-Header" && label != "Page-Footer" && label != "Footnote"
         }
-        val lines = keep.map { ordered[it] }
-        val keptLabels = labels?.let { list -> keep.map { list[it] } }
-        return OcrPage(lines, ParagraphBuilder.build(lines), keptLabels ?: emptyList())
+        val lines = kept.map { ordered[it] }
+        val keptLabels = labels?.let { list -> kept.map { list[it] } }
+        val footnotes = ordered.indices
+            .filter { labels?.getOrNull(it) == "Footnote" }
+            .map { ordered[it].text.trim() }
+            .filter { it.isNotEmpty() }
+        return OcrPage(
+            lines = lines,
+            paragraphs = ParagraphBuilder.build(lines),
+            labels = keptLabels ?: emptyList(),
+            footnotes = footnotes,
+        )
     }
 
     private fun runDetector(input: LineDetector.Input): List<LineBox> {

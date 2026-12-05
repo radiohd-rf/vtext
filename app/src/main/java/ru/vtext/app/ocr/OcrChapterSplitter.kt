@@ -38,7 +38,9 @@ object OcrChapterSplitter {
         val labelled = pages.filter { it.labels.isNotEmpty() }
         if (labelled.isEmpty()) return null
         val headings = labelled.flatMap { page ->
-            page.lines.indices.filter { page.labels.getOrNull(it) == "Section-Header" }
+            page.lines.indices
+                .filter { page.labels.getOrNull(it) == "Section-Header" }
+                .filter { looksLikeHeading(page.lines[it].text) }
                 .map { page to it }
         }
         if (headings.size < 2) return null
@@ -62,6 +64,14 @@ object OcrChapterSplitter {
             }
         }
         flush()
+        // Сноски и примечания не теряем: отдельная глава в конце книги.
+        val footnotes = pages.flatMap { it.footnotes }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (footnotes.isNotEmpty()) {
+            chapters += Chapter(title = "Примечания", segments = footnotes)
+        }
         return chapters.filter { it.segments.isNotEmpty() }
     }
 
@@ -105,6 +115,7 @@ object OcrChapterSplitter {
             // Заголовки в русских книгах почти всегда набраны капсом — это
             // надёжнее высоты, которая на сканах «плавает».
             allCaps &&
+                looksLikeHeading(text) &&
                 text.none { it.isDigit() } &&
                 text.length in 3..MAX_TITLE_LENGTH &&
                 line.box.height >= bodyHeight * HEIGHT_FACTOR &&
@@ -157,6 +168,31 @@ object OcrChapterSplitter {
             )
         }
         return chapters
+    }
+
+
+    /**
+     * Похоже ли на заголовок: минимум два слова и шесть букв, не мусор
+     * из подписей чертежей (латиница/цифры), не подпись рисунка и не обрывок
+     * слова с переносом.
+     */
+    private fun looksLikeHeading(text: String): Boolean {
+        val words = text.split(' ').filter { it.any { c -> c.isLetter() } }
+        val letters = text.count { it.isLetter() }
+        val latin = text.count { it in 'A'..'Z' || it in 'a'..'z' }
+        val digits = text.count { it.isDigit() }
+        val lower = text.lowercase()
+        if (words.size < 2 || letters < 6) return false
+        if (latin * 2 > letters) return false
+        if (digits * 10 > text.length * 3) return false
+        if (text.endsWith("-") || text.endsWith("—")) return false
+        if (lower.startsWith("рис") || lower.startsWith("таблица") ||
+            lower.startsWith("схема") || lower.startsWith("figure") ||
+            lower.startsWith("table")
+        ) {
+            return false
+        }
+        return true
     }
 
     private fun isPageNumber(text: String): Boolean =
