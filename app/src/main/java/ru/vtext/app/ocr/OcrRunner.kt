@@ -14,6 +14,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,6 +92,12 @@ class OcrRunner(
         _state.value = State()
     }
 
+    /**
+     * Распознаёт все страницы. Рендер PDF идёт под мьютексом (`PdfRenderer`
+     * не потокобезопасен), а распознавание — в нескольких воркерах: у каждого
+     * свой `IndraOcr`. На 8 ядрах два воркера дают почти двукратное ускорение,
+     * память при этом примерно удваивается, поэтому их не больше двух.
+     */
     private suspend fun readPages(book: Book): List<OcrPage> = withContext(Dispatchers.Default) {
         val dir = repository.bookDir(book.id)
         val local = File(dir, "source.pdf")
@@ -100,33 +108,52 @@ class OcrRunner(
             context.contentResolver.openFileDescriptor(uri, "r")
                 ?: return@withContext emptyList()
         }
-        val ocr = IndraOcr(
-            modelsDir = models.dir,
-            threads = Runtime.getRuntime().availableProcessors().coerceAtMost(4),
-        )
-        try {
-            Renderer(descriptor).use { renderer ->
-                _state.value = State(running = true, bookId = book.id, pageCount = renderer.pageCount)
-                val pages = ArrayList<OcrPage>(renderer.pageCount)
-                for (index in 0 until renderer.pageCount) {
-                    if (!isActive) break
-                    val bitmap = renderer.render(index, DPI)
-                    val gray = GrayImage.fromBitmap(bitmap)
-                    bitmap.recycle()
-                    val page = ocr.recognizePage(gray)
-                    pages += page
-                    _state.value = State(
-                        running = true,
-                        bookId = book.id,
-                        page = index + 1,
-                        pageCount = renderer.pageCount,
+        Renderer(descriptor).use { renderer ->
+            val pageCount = renderer.pageCount
+            _state.value = State(running = true, bookId = book.id, pageCount = pageCount)
+            val workers = workerCount(pageCount)
+            val renderLock = Any()
+            val next = java.util.concurrent.atomic.AtomicInteger(0)
+            val done = java.util.concurrent.atomic.AtomicInteger(0)
+            val results = arrayOfNulls<OcrPage>(pageCount)
+
+            val jobs = (0 until workers).map {
+                async(Dispatchers.Default) {
+                    val ocr = IndraOcr(
+                        modelsDir = models.dir,
+                        threads = (Runtime.getRuntime().availableProcessors() / workers)
+                            .coerceIn(1, 4),
                     )
+                    try {
+                        while (true) {
+                            if (!isActive) break
+                            val index = next.getAndIncrement()
+                            if (index >= pageCount) break
+                            val bitmap = synchronized(renderLock) { renderer.render(index, DPI) }
+                            val gray = GrayImage.fromBitmap(bitmap)
+                            bitmap.recycle()
+                            results[index] = ocr.recognizePage(gray)
+                            _state.value = State(
+                                running = true,
+                                bookId = book.id,
+                                page = done.incrementAndGet(),
+                                pageCount = pageCount,
+                            )
+                        }
+                    } finally {
+                        ocr.close()
+                    }
                 }
-                pages
             }
-        } finally {
-            ocr.close()
+            jobs.awaitAll()
+            results.filterNotNull()
         }
+    }
+
+    /** Сколько воркеров брать: по одному на 4 ядра, не больше двух и не больше страниц. */
+    private fun workerCount(pages: Int): Int {
+        val cores = Runtime.getRuntime().availableProcessors()
+        return (cores / 4).coerceIn(1, 2).coerceAtMost(pages.coerceAtLeast(1))
     }
 
     /** Обёртка над `PdfRenderer`: страница рендерится сразу в нужном масштабе. */
