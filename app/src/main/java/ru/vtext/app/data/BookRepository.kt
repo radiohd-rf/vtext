@@ -560,6 +560,10 @@ class BookRepository(private val context: Context) {
     suspend fun saveOcrChapters(book: Book, chapters: List<Chapter>): Book =
         withContext(Dispatchers.IO) {
             val dir = bookDir(book.id)
+            // EPUB, собранный при импорте, содержал заглушку «нет текста» —
+            // его надо пересобрать из распознанных глав.
+            File(dir, "book.epub").delete()
+            File(dir, "epub.version").delete()
             val updated = book.copy(
                 chapters = chapters,
                 chapterCount = chapters.size,
