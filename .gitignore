@@ -78,3 +78,7 @@ MEMORY.md
 
 # Эксперименты с OCR (Indra): окружение и результаты
 /ocr-lab/
+
+# База авторов: кэш ответов и собранные файлы
+/tools/authors/cache/
+/tools/authors/out*/
