@@ -55,7 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import ru.vtext.app.R
 import ru.vtext.app.VtextApp
-import ru.vtext.app.data.AuthorBaseStore
+import ru.vtext.app.data.AuthorApi
 import ru.vtext.app.domain.model.Book
 import ru.vtext.app.domain.model.BookKind
 import ru.vtext.app.ui.components.BookCover
@@ -80,15 +80,15 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
-    val authorBase = remember {
-        (context.applicationContext as VtextApp).container.authorsBase
+    val authorApi = remember {
+        (context.applicationContext as VtextApp).container.authorApi
     }
-    val authorState by authorBase.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
+    var baseError by remember { mutableStateOf<String?>(null) }
 
-    var authorHits by remember { mutableStateOf<List<AuthorBaseStore.AuthorHit>>(emptyList()) }
-    var workHits by remember { mutableStateOf<List<AuthorBaseStore.WorkHit>>(emptyList()) }
+    var authorHits by remember { mutableStateOf<List<AuthorApi.AuthorHit>>(emptyList()) }
+    var workHits by remember { mutableStateOf<List<AuthorApi.WorkHit>>(emptyList()) }
     var searchingBase by remember { mutableStateOf(false) }
+    var lastQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         viewModel.refresh()
@@ -102,18 +102,27 @@ fun SearchScreen(
         snackbarHostState.showSnackbar(error)
         viewModel.dismissError()
     }
-    LaunchedEffect(state.query, authorState.installed) {
+    LaunchedEffect(state.query) {
         val query = state.query.trim()
-        if (query.length < 2 || !authorState.installed) {
+        if (query.length < 2) {
             authorHits = emptyList()
             workHits = emptyList()
+            baseError = null
             return@LaunchedEffect
         }
-        delay(300)
+        delay(350)
         searchingBase = true
+        baseError = null
         try {
-            authorHits = authorBase.searchAuthors(query)
-            workHits = authorBase.searchWorks(query)
+            authorHits = authorApi.searchAuthors(query)
+            workHits = authorApi.searchWorks(query)
+            lastQuery = query
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            authorHits = emptyList()
+            workHits = emptyList()
+            if (lastQuery != query) baseError = error.message ?: "Нет связи со справочником"
         } finally {
             searchingBase = false
         }
@@ -180,12 +189,13 @@ fun SearchScreen(
                         text = stringResource(R.string.search_empty),
                         modifier = Modifier.weight(1f),
                     )
-                    if (!authorState.installed) {
-                        AuthorBaseHint(
-                            state = authorState,
-                            onDownload = { authorBase.download(scope) },
-                            onCancel = { authorBase.cancel() },
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    baseError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
                         )
                     }
                 }
@@ -233,16 +243,6 @@ fun SearchScreen(
                             WorkResultRow(work = work, onClick = { onOpenWork(work.qid) })
                         }
                     }
-                    if (!authorState.installed) {
-                        item(key = "authors_base_hint") {
-                            AuthorBaseHint(
-                                state = authorState,
-                                onDownload = { authorBase.download(scope) },
-                                onCancel = { authorBase.cancel() },
-                                modifier = Modifier.padding(top = 12.dp),
-                            )
-                        }
-                    }
                     if (searchingBase) {
                         item(key = "searching") {
                             Row(
@@ -271,7 +271,7 @@ private fun SearchSectionHeader(text: String, count: Int) {
 }
 
 @Composable
-private fun AuthorResultRow(author: AuthorBaseStore.AuthorHit, onClick: () -> Unit) {
+private fun AuthorResultRow(author: AuthorApi.AuthorHit, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -323,7 +323,7 @@ private fun AuthorResultRow(author: AuthorBaseStore.AuthorHit, onClick: () -> Un
 }
 
 @Composable
-private fun WorkResultRow(work: AuthorBaseStore.WorkHit, onClick: () -> Unit) {
+private fun WorkResultRow(work: AuthorApi.WorkHit, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -348,53 +348,6 @@ private fun WorkResultRow(work: AuthorBaseStore.WorkHit, onClick: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-}
-
-@Composable
-private fun AuthorBaseHint(
-    state: AuthorBaseStore.State,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(
-                text = stringResource(R.string.search_authors_missing),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            if (state.downloading) {
-                Text(
-                    text = stringResource(
-                        R.string.authors_base_downloading,
-                        (state.progress * 100).toInt(),
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                LinearProgressIndicator(
-                    progress = { state.progress },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                )
-                TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
-            } else {
-                state.error?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                TextButton(onClick = onDownload) {
-                    Text(stringResource(R.string.search_authors_download))
-                }
-            }
         }
     }
 }

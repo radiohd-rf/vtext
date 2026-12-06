@@ -101,6 +101,15 @@ class CloudLibraryRepository(
             }
             prefs.edit().putBoolean(KEY_SEEDED, true).apply()
         }
+        // Школьная программа добавляется отдельным флагом: у существующих
+        // установок defaults_seeded уже стоит, а библиотеку хочется показать.
+        if (!prefs.getBoolean(KEY_SCHOOL_SEEDED, false)) {
+            if (current.none { it.publicKey == SCHOOL_PUBLIC_KEY }) {
+                current += CloudConnection(SCHOOL_PUBLIC_KEY, SCHOOL_NAME)
+                writeConnections(current)
+            }
+            prefs.edit().putBoolean(KEY_SCHOOL_SEEDED, true).apply()
+        }
         _connections.value = current
     }
 
@@ -552,6 +561,7 @@ class CloudLibraryRepository(
         const val KEY_TOMBSTONES = "tombstones"
         const val KEY_CONNECTIONS = "connections"
         const val KEY_SEEDED = "defaults_seeded"
+        const val KEY_SCHOOL_SEEDED = "school_seeded"
         const val LEGACY_PUBLIC = "public_key"
         const val LEGACY_NAME = "folder_name"
         const val ROOT_PATH = "/"
@@ -562,9 +572,20 @@ class CloudLibraryRepository(
         const val DEFAULT_PUBLIC_KEY = "https://disk.yandex.ru/d/4E02W0jItTRutA"
         const val DEFAULT_NAME = "Книги Маши"
 
+        /** Публичная папка со школьной программой (общественное достояние). */
+        const val SCHOOL_PUBLIC_KEY = SCHOOL_LIBRARY_PUBLIC_KEY
+        const val SCHOOL_NAME = "Школьная программа"
+
         val TEXT_EXTENSIONS = setOf("txt", "fb2", "epub", "pdf", "docx", "rtf")
 
         /** Картинки, которые можно взять обложкой аудиокниги из её папки. */
         val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
     }
 }
+
+
+/**
+ * Встроенная библиотека школьной программы: синхронизируется как облачная,
+ * но не показывается в настройках — её нельзя отключить.
+ */
+const val SCHOOL_LIBRARY_PUBLIC_KEY = "https://disk.yandex.ru/d/Mnursfd3RWthUg"

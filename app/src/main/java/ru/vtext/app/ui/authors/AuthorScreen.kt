@@ -37,7 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.vtext.app.R
 import ru.vtext.app.VtextApp
-import ru.vtext.app.data.AuthorBaseStore
+import ru.vtext.app.data.AuthorApi
 import ru.vtext.app.ui.components.CircleArrowButton
 import ru.vtext.app.ui.components.RemotePortrait
 
@@ -54,10 +54,10 @@ fun AuthorScreen(
 ) {
     val context = LocalContext.current
     val store = remember {
-        (context.applicationContext as VtextApp).container.authorsBase
+        (context.applicationContext as VtextApp).container.authorApi
     }
-    var card by remember(qid) { mutableStateOf<AuthorBaseStore.AuthorHit?>(null) }
-    var works by remember(qid) { mutableStateOf<List<AuthorBaseStore.WorkHit>>(emptyList()) }
+    var card by remember(qid) { mutableStateOf<AuthorApi.AuthorHit?>(null) }
+    var works by remember(qid) { mutableStateOf<List<AuthorApi.WorkHit>>(emptyList()) }
     var total by remember(qid) { mutableIntStateOf(0) }
     var loading by remember(qid) { mutableStateOf(true) }
 
@@ -103,7 +103,7 @@ fun AuthorScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = stringResource(R.string.authors_base_missing),
+                    text = stringResource(R.string.data_load_error),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -121,8 +121,8 @@ fun AuthorScreen(
 
 @Composable
 private fun AuthorContent(
-    card: AuthorBaseStore.AuthorHit,
-    works: List<AuthorBaseStore.WorkHit>,
+    card: AuthorApi.AuthorHit,
+    works: List<AuthorApi.WorkHit>,
     total: Int,
     onOpenWork: (String) -> Unit,
     modifier: Modifier = Modifier,

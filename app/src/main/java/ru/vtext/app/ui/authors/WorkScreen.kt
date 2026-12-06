@@ -34,7 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import ru.vtext.app.R
 import ru.vtext.app.VtextApp
-import ru.vtext.app.data.AuthorBaseStore
+import ru.vtext.app.data.AuthorApi
 import ru.vtext.app.ui.components.CircleArrowButton
 import ru.vtext.app.ui.components.RemotePortrait
 
@@ -51,10 +51,10 @@ fun WorkScreen(
 ) {
     val context = LocalContext.current
     val store = remember {
-        (context.applicationContext as VtextApp).container.authorsBase
+        (context.applicationContext as VtextApp).container.authorApi
     }
-    var work by remember(qid) { mutableStateOf<AuthorBaseStore.WorkHit?>(null) }
-    var author by remember(qid) { mutableStateOf<AuthorBaseStore.AuthorHit?>(null) }
+    var work by remember(qid) { mutableStateOf<AuthorApi.WorkHit?>(null) }
+    var author by remember(qid) { mutableStateOf<AuthorApi.AuthorHit?>(null) }
     var loading by remember(qid) { mutableStateOf(true) }
 
     LaunchedEffect(qid) {
@@ -98,7 +98,7 @@ fun WorkScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = stringResource(R.string.authors_base_missing),
+                    text = stringResource(R.string.data_load_error),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -115,8 +115,8 @@ fun WorkScreen(
 
 @Composable
 private fun WorkContent(
-    work: AuthorBaseStore.WorkHit,
-    author: AuthorBaseStore.AuthorHit?,
+    work: AuthorApi.WorkHit,
+    author: AuthorApi.AuthorHit?,
     onOpenAuthor: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {

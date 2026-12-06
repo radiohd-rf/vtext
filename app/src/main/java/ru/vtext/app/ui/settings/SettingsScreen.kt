@@ -232,8 +232,6 @@ fun SettingsScreen(onBack: () -> Unit = {}, showBack: Boolean = true) {
 
             ocrModelsSection(context)
 
-            authorBaseSection(context)
-
             aboutSection(
                 context = context,
                 version = BuildConfig.VERSION_NAME,
@@ -446,7 +444,8 @@ private fun LazyListScope.cloudLibrariesSection(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
         )
     }
-    items(connections, key = { it.publicKey }) { connection ->
+    val visible = connections.filterNot { it.publicKey == ru.vtext.app.data.SCHOOL_LIBRARY_PUBLIC_KEY }
+    items(visible, key = { it.publicKey }) { connection ->
         val sync = syncStates[connection.publicKey] ?: ru.vtext.app.data.CloudSyncState()
         SettingsCard(selected = false, onClick = null) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -991,117 +990,6 @@ private fun LazyListScope.ocrModelsSection(context: Context) {
                                 },
                             ) {
                                 Text(stringResource(R.string.ocr_models_delete))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun LazyListScope.authorBaseSection(context: Context) {
-    sectionHeader(context.getString(R.string.authors_base_title))
-    item(key = "authors_base") {
-        val store = remember {
-            (context.applicationContext as VtextApp).container.authorsBase
-        }
-        val state by store.state.collectAsStateWithLifecycle()
-        val scope = rememberCoroutineScope()
-        LaunchedEffect(Unit) { store.refresh(scope) }
-        SettingsCard(selected = false, onClick = null) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(
-                    text = if (state.installed) {
-                        context.getString(
-                            R.string.authors_base_installed,
-                            state.installedVersion.orEmpty(),
-                        )
-                    } else {
-                        context.getString(R.string.authors_base_missing)
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = context.getString(R.string.authors_base_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (state.installed) {
-                    Text(
-                        text = context.getString(
-                            R.string.authors_base_stats,
-                            state.authors.toString(),
-                            state.works.toString(),
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = context.getString(
-                            R.string.authors_base_size,
-                            "%.1f".format(state.bytes / (1024.0 * 1024.0)),
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (state.updateAvailable && !state.downloading) {
-                    Text(
-                        text = context.getString(
-                            R.string.authors_base_update_available,
-                            state.remoteVersion.orEmpty(),
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                state.error?.let { message ->
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                when {
-                    state.downloading -> {
-                        Text(
-                            text = context.getString(
-                                R.string.authors_base_downloading,
-                                (state.progress * 100).toInt(),
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        LinearProgressIndicator(
-                            progress = { state.progress },
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        )
-                        TextButton(onClick = { store.cancel() }) {
-                            Text(stringResource(R.string.cancel))
-                        }
-                    }
-                    state.checking -> {
-                        Text(
-                            text = stringResource(R.string.authors_base_checking),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    else -> {
-                        Row {
-                            TextButton(onClick = { store.download(scope) }) {
-                                Text(
-                                    stringResource(
-                                        if (state.installed) R.string.authors_base_update
-                                        else R.string.authors_base_download,
-                                    ),
-                                )
-                            }
-                            if (state.installed) {
-                                TextButton(onClick = { store.delete() }) {
-                                    Text(stringResource(R.string.authors_base_delete))
-                                }
                             }
                         }
                     }

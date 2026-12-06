@@ -65,8 +65,8 @@ class AppContainer(application: Application, private val appScope: CoroutineScop
     val readingSession = ru.vtext.app.data.ReadingSessionStore(application)
     /** Модели OCR сканов (Indra) и фоновое распознавание. */
     val ocrModels = ru.vtext.app.data.OcrModelStore(application)
-    /** Справочник авторов: скачивается с Яндекс.Диска, в APK не входит. */
-    val authorsBase = ru.vtext.app.data.AuthorBaseStore(application)
+    /** Справочник авторов: поиск через Wikidata и Википедию, без локальной базы. */
+    val authorApi = ru.vtext.app.data.AuthorApi(application)
     val ocrRunner: ru.vtext.app.ocr.OcrRunner by lazy {
         ru.vtext.app.ocr.OcrRunner(application, repository, ocrModels, appScope)
     }
