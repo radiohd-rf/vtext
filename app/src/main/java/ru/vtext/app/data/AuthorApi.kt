@@ -7,6 +7,8 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,12 +50,56 @@ class AuthorApi(private val context: Context) {
     private val memoryAuthors = ConcurrentHashMap<String, AuthorHit>()
     private val memoryWorks = ConcurrentHashMap<String, WorkHit>()
     private val memoryLabels = ConcurrentHashMap<String, String>()
+    private val memoryWorksList = ConcurrentHashMap<String, List<WorkHit>>()
+    private val memoryCount = ConcurrentHashMap<String, Int>()
+    private val memorySearch = ConcurrentHashMap<String, SearchResult>()
+
+    private class SearchResult(
+        val authors: List<AuthorHit>,
+        val works: List<WorkHit>,
+        val at: Long,
+    )
 
     // ------------------------------------------------------------------
     // Поиск
     // ------------------------------------------------------------------
 
-    suspend fun searchAuthors(query: String, limit: Int = 20): List<AuthorHit> =
+    suspend fun searchAuthors(query: String, limit: Int = 20): List<AuthorHit> {
+        searchCache(query)?.let { return it.authors }
+        return searchAuthorsOnline(query, limit).also { authors ->
+            if (authors.isNotEmpty()) {
+                memorySearch[query] = SearchResult(
+                    authors = authors,
+                    works = memorySearch[query]?.works.orEmpty(),
+                    at = System.currentTimeMillis(),
+                )
+            }
+        }
+    }
+
+    suspend fun searchWorks(query: String, limit: Int = 20): List<WorkHit> {
+        searchCache(query)?.let { if (it.works.isNotEmpty()) return it.works }
+        return searchWorksOnline(query, limit).also { works ->
+            if (works.isNotEmpty()) {
+                memorySearch[query] = SearchResult(
+                    authors = memorySearch[query]?.authors.orEmpty(),
+                    works = works,
+                    at = System.currentTimeMillis(),
+                )
+            }
+        }
+    }
+
+    private fun searchCache(query: String): SearchResult? {
+        val hit = memorySearch[query] ?: return null
+        if (System.currentTimeMillis() - hit.at > SEARCH_TTL_MS) {
+            memorySearch.remove(query)
+            return null
+        }
+        return hit
+    }
+
+    private suspend fun searchAuthorsOnline(query: String, limit: Int): List<AuthorHit> =
         withContext(Dispatchers.IO) {
             val ids = searchIds(query, limit * 3)
             if (ids.isEmpty()) return@withContext emptyList()
@@ -65,7 +111,7 @@ class AuthorApi(private val context: Context) {
             }
         }
 
-    suspend fun searchWorks(query: String, limit: Int = 20): List<WorkHit> =
+    private suspend fun searchWorksOnline(query: String, limit: Int): List<WorkHit> =
         withContext(Dispatchers.IO) {
             val ids = searchIds(query, limit * 3)
             if (ids.isEmpty()) return@withContext emptyList()
@@ -89,9 +135,10 @@ class AuthorApi(private val context: Context) {
             return@withContext it
         }
         val entity = entities(listOf(qid), CLAIMS)[qid] ?: return@withContext null
-        val labels = labelsOf(mapOf(qid to entity), listOf(qid))
-        val author = toAuthor(entity, labels) ?: return@withContext null
-        val withSummary = author.copy(summary = summaryOf(author))
+        val labelsDeferred = async(Dispatchers.IO) { labelsOf(mapOf(qid to entity), listOf(qid)) }
+        val summaryDeferred = async(Dispatchers.IO) { summaryOf(ruwikiTitle(entity)) }
+        val author = toAuthor(entity, labelsDeferred.await()) ?: return@withContext null
+        val withSummary = author.copy(summary = summaryDeferred.await())
         memoryAuthors[qid] = withSummary
         storeAuthor(withSummary)
         withSummary
@@ -114,11 +161,16 @@ class AuthorApi(private val context: Context) {
 
     suspend fun worksOf(qid: String, limit: Int = 200): List<WorkHit> =
         withContext(Dispatchers.IO) {
+            memoryWorksList[qid]?.let { return@withContext it.take(limit) }
+            cachedWorksList(qid)?.let {
+                memoryWorksList[qid] = it
+                return@withContext it.take(limit)
+            }
             val ids = sparqlWorks(qid, limit)
             if (ids.isEmpty()) return@withContext emptyList()
             val entities = entities(ids, CLAIMS)
             val labels = labelsOf(entities, ids)
-            ids.mapNotNull { toWork(entities[it], labels, emptyMap()) }
+            val list = ids.mapNotNull { toWork(entities[it], labels, emptyMap()) }
                 .map { it.copy(author = qid) }
                 // В Wikidata одно и то же произведение бывает в издании,
                 // переводе и оригинале — оставляем одну карточку, лучше с годом.
@@ -127,10 +179,23 @@ class AuthorApi(private val context: Context) {
                     group.maxByOrNull { (if (it.year != null) 2 else 0) + if (it.description.isNotBlank()) 1 else 0 }!!
                 }
                 .sortedBy { it.year ?: Int.MAX_VALUE }
+            memoryWorksList[qid] = list
+            storeWorksList(qid, list)
+            list
         }
 
     suspend fun worksCount(qid: String): Int = withContext(Dispatchers.IO) {
-        sparqlWorksCount(qid)
+        memoryCount[qid]?.let { return@withContext it }
+        cachedCount(qid)?.let {
+            memoryCount[qid] = it
+            return@withContext it
+        }
+        val value = sparqlWorksCount(qid)
+        if (value > 0) {
+            memoryCount[qid] = value
+            runCatching { countFile(qid).writeText(value.toString()) }
+        }
+        value
     }
 
     // ------------------------------------------------------------------
@@ -148,22 +213,30 @@ class AuthorApi(private val context: Context) {
         }
     }
 
-    private fun entities(ids: List<String>, claims: String): Map<String, JSONObject> {
-        val result = HashMap<String, JSONObject>()
-        for (batch in ids.chunked(40)) {
-            val url = "$WIKIDATA?action=wbgetentities&format=json&languages=ru|en" +
-                "&props=labels|descriptions|sitelinks|claims&claims=$claims" +
-                "&ids=" + batch.joinToString("|")
-            val json = getJson(url)
-            val map = json.optJSONObject("entities") ?: continue
-            map.keys().forEach { key ->
-                map.optJSONObject(key)?.let { result[key] = it }
+    private suspend fun entities(ids: List<String>, claims: String): Map<String, JSONObject> =
+        coroutineScope {
+            val parts = ids.chunked(40).map { batch ->
+                async(Dispatchers.IO) { fetchEntities(batch, claims) }
             }
+            val result = HashMap<String, JSONObject>()
+            parts.forEach { result.putAll(it.await()) }
+            result
+        }
+
+    private fun fetchEntities(batch: List<String>, claims: String): Map<String, JSONObject> {
+        val url = "$WIKIDATA?action=wbgetentities&format=json&languages=ru|en" +
+            "&props=labels|descriptions|sitelinks|claims&claims=$claims" +
+            "&ids=" + batch.joinToString("|")
+        val json = getJson(url)
+        val map = json.optJSONObject("entities") ?: return emptyMap()
+        val result = HashMap<String, JSONObject>()
+        map.keys().forEach { key ->
+            map.optJSONObject(key)?.let { result[key] = it }
         }
         return result
     }
 
-    private fun labelsOf(entities: Map<String, JSONObject>, ids: List<String>): Map<String, String> {
+    private suspend fun labelsOf(entities: Map<String, JSONObject>, ids: List<String>): Map<String, String> {
         val needed = HashSet<String>()
         for (id in ids) {
             val entity = entities[id] ?: continue
@@ -187,7 +260,7 @@ class AuthorApi(private val context: Context) {
         return memoryLabels
     }
 
-    private fun authorNames(
+    private suspend fun authorNames(
         entities: Map<String, JSONObject>,
         ids: List<String>,
     ): Map<String, String> {
@@ -255,8 +328,7 @@ class AuthorApi(private val context: Context) {
         )
     }
 
-    private fun summaryOf(author: AuthorHit): String {
-        val wiki = author.ruwiki
+    private fun summaryOf(wiki: String): String {
         if (wiki.isNotBlank()) {
             val url = "https://ru.wikipedia.org/api/rest_v1/page/summary/" +
                 encode(wiki.replace(' ', '_'))
@@ -339,6 +411,15 @@ class AuthorApi(private val context: Context) {
     // ------------------------------------------------------------------
 
     private fun authorFile(qid: String) = File(cacheDir, "a_$qid.json")
+    private fun worksFile(qid: String) = File(cacheDir, "l_$qid.json")
+    private fun countFile(qid: String) = File(cacheDir, "c_$qid.txt")
+
+    private fun cachedCount(qid: String): Int? {
+        val file = countFile(qid)
+        if (!file.isFile) return null
+        if (System.currentTimeMillis() - file.lastModified() > CACHE_TTL_MS) return null
+        return file.readText().trim().toIntOrNull()
+    }
     private fun workFile(qid: String) = File(cacheDir, "w_$qid.json")
 
     private fun cachedAuthor(qid: String): AuthorHit? = readCache(authorFile(qid))?.let { json ->
@@ -393,6 +474,45 @@ class AuthorApi(private val context: Context) {
             .put("authorName", work.authorName)
             .put("ruwiki", work.ruwiki)
         runCatching { workFile(work.qid).writeText(json.toString()) }
+    }
+
+    private fun cachedWorksList(qid: String): List<WorkHit>? {
+        val file = worksFile(qid)
+        if (!file.isFile) return null
+        if (System.currentTimeMillis() - file.lastModified() > CACHE_TTL_MS) return null
+        return runCatching {
+            val array = JSONArray(file.readText())
+            (0 until array.length()).mapNotNull { index ->
+                val json = array.optJSONObject(index) ?: return@mapNotNull null
+                WorkHit(
+                    qid = json.optString("qid"),
+                    author = qid,
+                    title = json.optString("title"),
+                    year = json.optIntOrNull("year"),
+                    genre = json.optString("genre"),
+                    description = json.optString("description"),
+                    authorName = json.optString("authorName").ifBlank { null },
+                    ruwiki = json.optString("ruwiki"),
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun storeWorksList(qid: String, works: List<WorkHit>) {
+        val array = JSONArray()
+        works.forEach { work ->
+            array.put(
+                JSONObject()
+                    .put("qid", work.qid)
+                    .put("title", work.title)
+                    .put("year", work.year)
+                    .put("genre", work.genre)
+                    .put("description", work.description)
+                    .put("authorName", work.authorName)
+                    .put("ruwiki", work.ruwiki),
+            )
+        }
+        runCatching { worksFile(qid).writeText(array.toString()) }
     }
 
     private fun readCache(file: File): JSONObject? {
@@ -518,5 +638,6 @@ class AuthorApi(private val context: Context) {
         const val USER_AGENT = "vtext/1.0 (https://github.com/radiohd-rf/vtext)"
         const val CLAIMS = "P31|P569|P570|P18|P27|P106|P50|P577|P136"
         const val CACHE_TTL_MS = 14L * 24 * 60 * 60 * 1000
+        const val SEARCH_TTL_MS = 5 * 60 * 1000L
     }
 }

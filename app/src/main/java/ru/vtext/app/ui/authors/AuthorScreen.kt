@@ -35,6 +35,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import ru.vtext.app.R
 import ru.vtext.app.VtextApp
 import ru.vtext.app.data.AuthorApi
@@ -60,12 +62,24 @@ fun AuthorScreen(
     var works by remember(qid) { mutableStateOf<List<AuthorApi.WorkHit>>(emptyList()) }
     var total by remember(qid) { mutableIntStateOf(0) }
     var loading by remember(qid) { mutableStateOf(true) }
+    var worksLoading by remember(qid) { mutableStateOf(false) }
 
     LaunchedEffect(qid) {
-        card = store.author(qid)
-        total = store.worksCount(qid)
-        works = store.worksOf(qid)
+        // Карточку показываем, как только пришли данные о человеке; список
+        // произведений (SPARQL + пачки сущностей) догружается отдельно.
+        val loaded = store.author(qid)
+        card = loaded
         loading = false
+        if (loaded != null) {
+            worksLoading = true
+            coroutineScope {
+                val countJob = async { store.worksCount(qid) }
+                val listJob = async { store.worksOf(qid) }
+                total = countJob.await()
+                works = listJob.await()
+            }
+            worksLoading = false
+        }
     }
 
     Scaffold(
@@ -112,6 +126,7 @@ fun AuthorScreen(
                 card = card!!,
                 works = works,
                 total = total,
+                worksLoading = worksLoading,
                 onOpenWork = onOpenWork,
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
@@ -124,6 +139,7 @@ private fun AuthorContent(
     card: AuthorApi.AuthorHit,
     works: List<AuthorApi.WorkHit>,
     total: Int,
+    worksLoading: Boolean,
     onOpenWork: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -196,6 +212,16 @@ private fun AuthorContent(
                     contentPadding = PaddingValues(0.dp),
                 ) {
                     Text(stringResource(R.string.author_open_wikipedia))
+                }
+            }
+        }
+        if (worksLoading && works.isEmpty()) {
+            item(key = "works_loading") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 }
             }
         }

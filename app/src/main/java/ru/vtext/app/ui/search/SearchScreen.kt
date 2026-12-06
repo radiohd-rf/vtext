@@ -52,6 +52,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import ru.vtext.app.R
 import ru.vtext.app.VtextApp
@@ -114,8 +116,12 @@ fun SearchScreen(
         searchingBase = true
         baseError = null
         try {
-            authorHits = authorApi.searchAuthors(query)
-            workHits = authorApi.searchWorks(query)
+            coroutineScope {
+                val authorsJob = async { authorApi.searchAuthors(query) }
+                val worksJob = async { authorApi.searchWorks(query) }
+                authorHits = authorsJob.await()
+                workHits = worksJob.await()
+            }
             lastQuery = query
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel

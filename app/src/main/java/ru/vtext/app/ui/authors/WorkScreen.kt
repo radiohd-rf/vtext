@@ -58,9 +58,12 @@ fun WorkScreen(
     var loading by remember(qid) { mutableStateOf(true) }
 
     LaunchedEffect(qid) {
-        work = store.work(qid)
-        work?.author?.takeIf { it.isNotBlank() }?.let { author = store.author(it) }
+        val loaded = store.work(qid)
+        work = loaded
         loading = false
+        loaded?.author?.takeIf { it.isNotBlank() }?.let { authorId ->
+            author = store.author(authorId)
+        }
     }
 
     Scaffold(
