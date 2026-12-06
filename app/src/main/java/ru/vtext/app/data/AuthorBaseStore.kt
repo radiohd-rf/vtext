@@ -217,15 +217,19 @@ class AuthorBaseStore(
 
     suspend fun searchAuthors(query: String, limit: Int = 30): List<AuthorHit> =
         withContext(Dispatchers.IO) {
-            val needle = normalize(query)
-            if (needle.length < 2) return@withContext emptyList()
+            // Слова ищем в любом порядке: «Пушкин Александр Сергеевич»
+            // и «Александр Сергеевич Пушкин» дают одно и то же.
+            val tokens = tokensOf(query)
+            if (tokens.isEmpty()) return@withContext emptyList()
+            val where = tokens.joinToString(" AND ") { "name_norm LIKE ?" }
+            val args = tokens.map { "%$it%" } + limit.toString()
             val database = open() ?: return@withContext emptyList()
             database.use { db ->
                 db.rawQuery(
                     "SELECT qid, name, birth, death, citizenship, occupations, summary, " +
-                        "image, ruwiki, pd FROM authors WHERE name_norm LIKE ? " +
+                        "image, ruwiki, pd FROM authors WHERE $where " +
                         "ORDER BY death IS NULL, death LIMIT ?",
-                    arrayOf("%$needle%", limit.toString()),
+                    args.toTypedArray(),
                 ).use { cursor ->
                     buildList {
                         while (cursor.moveToNext()) add(authorFrom(cursor))
@@ -236,15 +240,17 @@ class AuthorBaseStore(
 
     suspend fun searchWorks(query: String, limit: Int = 30): List<WorkHit> =
         withContext(Dispatchers.IO) {
-            val needle = normalize(query)
-            if (needle.length < 2) return@withContext emptyList()
+            val tokens = tokensOf(query)
+            if (tokens.isEmpty()) return@withContext emptyList()
+            val where = tokens.joinToString(" AND ") { "w.title_norm LIKE ?" }
+            val args = tokens.map { "%$it%" } + limit.toString()
             val database = open() ?: return@withContext emptyList()
             database.use { db ->
                 db.rawQuery(
                     "SELECT w.qid, w.author, w.title, w.year, w.genre, w.description, a.name " +
                         "FROM works w LEFT JOIN authors a ON a.qid = w.author " +
-                        "WHERE w.title_norm LIKE ? ORDER BY w.year IS NULL, w.year LIMIT ?",
-                    arrayOf("%$needle%", limit.toString()),
+                        "WHERE $where ORDER BY w.year IS NULL, w.year LIMIT ?",
+                    args.toTypedArray(),
                 ).use { cursor ->
                     buildList {
                         while (cursor.moveToNext()) add(workFrom(cursor))
@@ -317,6 +323,12 @@ class AuthorBaseStore(
 
     private fun android.database.Cursor.getIntOrNull(index: Int): Int? =
         if (isNull(index)) null else getInt(index)
+
+    /** Слова запроса длиной от двух символов, не больше шести. */
+    private fun tokensOf(query: String): List<String> = normalize(query)
+        .split(' ')
+        .filter { it.length >= 2 }
+        .take(6)
 
     /** Тот же ключ, что при сборке: нижний регистр, ё→е, без пунктуации. */
     private fun normalize(text: String): String = text

@@ -62,6 +62,7 @@ import ru.vtext.app.data.AuthorBaseStore
 import ru.vtext.app.domain.model.Book
 import ru.vtext.app.domain.model.BookKind
 import ru.vtext.app.ui.components.BookCover
+import ru.vtext.app.ui.components.RemotePortrait
 import ru.vtext.app.ui.library.rememberLibraryViewModel
 import ru.vtext.app.ui.reader.ReaderSearchField
 
@@ -285,41 +286,52 @@ private fun SearchSectionHeader(text: String, count: Int) {
 
 @Composable
 private fun AuthorResultRow(author: AuthorBaseStore.AuthorHit, onClick: () -> Unit) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = author.name,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        val details = buildList {
-            if (author.birth != null || author.death != null) {
-                add("${author.birth ?: "?"}–${author.death ?: "?"}")
-            }
-            if (author.occupations.isNotBlank()) add(author.occupations)
-        }.joinToString(" · ")
-        if (details.isNotBlank()) {
+        if (author.image.isNotBlank()) {
+            RemotePortrait(
+                url = author.image,
+                contentDescription = null,
+                modifier = Modifier.size(44.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
             Text(
-                text = details,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = author.name,
+                style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        if (author.summary.isNotBlank()) {
-            Text(
-                text = author.summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val details = buildList {
+                if (author.birth != null || author.death != null) {
+                    add("${author.birth ?: "?"}–${author.death ?: "?"}")
+                }
+                if (author.occupations.isNotBlank()) add(author.occupations)
+            }.joinToString(" · ")
+            if (details.isNotBlank()) {
+                Text(
+                    text = details,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (author.summary.isNotBlank()) {
+                Text(
+                    text = author.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -380,21 +392,33 @@ private fun AuthorSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
         ) {
-            Text(text = card.name, style = MaterialTheme.typography.headlineSmall)
-            val details = buildList {
-                if (card.birth != null || card.death != null) {
-                    add("${card.birth ?: "?"}–${card.death ?: "?"}")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (card.image.isNotBlank()) {
+                    RemotePortrait(
+                        url = card.image,
+                        contentDescription = card.name,
+                        modifier = Modifier.size(72.dp),
+                    )
+                    Spacer(Modifier.width(16.dp))
                 }
-                if (card.citizenship.isNotBlank()) add(card.citizenship)
-                if (card.occupations.isNotBlank()) add(card.occupations)
-            }.joinToString(" · ")
-            if (details.isNotBlank()) {
-                Text(
-                    text = details,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(text = card.name, style = MaterialTheme.typography.headlineSmall)
+                    val details = buildList {
+                        if (card.birth != null || card.death != null) {
+                            add("${card.birth ?: "?"}–${card.death ?: "?"}")
+                        }
+                        if (card.citizenship.isNotBlank()) add(card.citizenship)
+                        if (card.occupations.isNotBlank()) add(card.occupations)
+                    }.joinToString(" · ")
+                    if (details.isNotBlank()) {
+                        Text(
+                            text = details,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
             }
             if (card.pd == "pd") {
                 SearchBadge(
