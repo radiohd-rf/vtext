@@ -223,6 +223,49 @@ class BookRepository(private val context: Context) {
      * описание файла, содержимое появляется после «Скачать» ([saveCloudContent]).
      * Так синхронизация не ждёт тяжёлые PDF и не занимает место на устройстве.
      */
+    /**
+     * Чинит названия облачных книг, добавленных по имени файла:
+     * «Ф_М_Достоевский_-_Белые_ночи» → «Белые ночи» / «Ф. М. Достоевский».
+     * Вызывается один раз при запуске, обходит метаданные всех книг.
+     */
+    suspend fun repairCloudTitles() = withContext(Dispatchers.IO) {
+        root.listFiles()?.forEach { dir ->
+            if (!dir.isDirectory) return@forEach
+            val meta = readMeta(dir) ?: return@forEach
+            val cloudPath = meta.cloudPath ?: return@forEach
+            val looksRaw = meta.title.contains('_') || meta.author.isNullOrBlank()
+            if (!looksRaw) return@forEach
+            val (title, author) = cloudNameParts(File(cloudPath).name)
+            val newTitle = if (meta.title.contains('_')) title else meta.title
+            val newAuthor = meta.author ?: author
+            if (newTitle != meta.title || newAuthor != meta.author) {
+                writeMeta(dir, meta.copy(title = newTitle, author = newAuthor))
+                cache.remove(meta.id)
+            }
+        }
+    }
+
+    /** «Ф_М_Достоевский_-_Белые_ночи.epub» → («Белые ночи», «Ф. М. Достоевский»). */
+    private fun cloudNameParts(fileName: String): Pair<String, String?> {
+        val base = fileName.substringBeforeLast('.')
+        val parts = base.split("_-_", limit = 2)
+        if (parts.size != 2) return prettifyName(base) to null
+        val author = prettifyName(parts[0]).takeIf { it.isNotBlank() }
+        val title = prettifyName(parts[1]).ifBlank { base }
+        return title to author
+    }
+
+    private fun prettifyName(raw: String): String {
+        val words = raw.replace('_', ' ').split(Regex("\\s+"))
+            .filter { it.isNotBlank() }.toMutableList()
+        var index = 0
+        while (index < words.size - 1 && words[index].length == 1 && words[index][0].isUpperCase()) {
+            words[index] = words[index] + "."
+            index++
+        }
+        return words.joinToString(" ")
+    }
+
     suspend fun createCloudPlaceholder(
         displayName: String,
         format: BookFormat,
@@ -233,10 +276,11 @@ class BookRepository(private val context: Context) {
     ): Book = withContext(Dispatchers.IO) {
         val id = UUID.randomUUID().toString()
         val dir = File(root, id).apply { mkdirs() }
+        val (title, author) = cloudNameParts(displayName)
         val book = Book(
             id = id,
-            title = displayName.substringBeforeLast('.').ifBlank { displayName },
-            author = null,
+            title = title,
+            author = author,
             format = format,
             addedAt = System.currentTimeMillis(),
             preset = TextPreset.AUTO,

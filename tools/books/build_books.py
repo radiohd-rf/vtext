@@ -274,6 +274,17 @@ def clean_suffix(suffix: str) -> str:
     return " · ".join(parts) if parts else suffix
 
 
+def merge_short_leading(book: Book) -> Book:
+    """Короткий первый фрагмент (эпиграф, посвящение) приклеиваем к первой главе."""
+    while len(book.chapters) > 1:
+        words = sum(len(block.text.split()) for block in book.chapters[0].blocks)
+        if words >= 60:
+            break
+        head = book.chapters.pop(0)
+        book.chapters[0].blocks = head.blocks + book.chapters[0].blocks
+    return book
+
+
 def build_book(author: str, title: str, page: str) -> Book | None:
     root = parse_page(page)
     if not root:
@@ -285,7 +296,7 @@ def build_book(author: str, title: str, page: str) -> Book | None:
         # Основная страница уже содержит книгу (а подстраницы — другие издания).
         book = Book(author=author, title=title, page=page)
         book.chapters = split_chapters(title, blocks)
-        return book if book.chapters else None
+        return merge_short_leading(book) if book.chapters else None
     children = subpages(page)
     redirects = redirect_titles(children) if children else set()
     children = [child for child in children if child not in redirects]
@@ -325,7 +336,7 @@ def build_book(author: str, title: str, page: str) -> Book | None:
         book.chapters = split_chapters(title, blocks)
     if not book.chapters:
         return None
-    return book
+    return merge_short_leading(book)
 
 
 def escape(text: str) -> str:
@@ -371,7 +382,6 @@ def write_epub(book: Book, target: Path) -> None:
         f'      <li><a href="{name}">{escape(chapter.title)}</a></li>'
         for name, chapter in chapters
     )
-    nav_items = f'      <li><a href="title.xhtml">Титул</a></li>\n' + nav_items
     opf = f'''<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -384,13 +394,10 @@ def write_epub(book: Book, target: Path) -> None:
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-    <item id="title" href="title.xhtml" media-type="application/xhtml+xml"/>
     <item id="css" href="style.css" media-type="text/css"/>
 {manifest}
   </manifest>
   <spine>
-    <itemref idref="title"/>
-    <itemref idref="nav"/>
 {spine}
   </spine>
 </package>'''
@@ -405,18 +412,6 @@ def write_epub(book: Book, target: Path) -> None:
 {nav_items}
       </ol>
     </nav>
-  </body>
-</html>'''
-    title_page = f'''<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ru">
-  <head><title>{escape(book.title)}</title>
-  <link rel="stylesheet" type="text/css" href="style.css"/></head>
-  <body class="title">
-    <h1>{escape(book.title)}</h1>
-    <p class="author">{escape(book.author)}</p>
-    <p class="note">Источник: <a href="{escape(source)}">{escape(book.page)}</a><br/>
-    Викитека, свободная библиотека. Текст — общественное достояние.</p>
   </body>
 </html>'''
     css = '''body { font-family: Georgia, serif; line-height: 1.55; margin: 6%; }
@@ -442,7 +437,6 @@ p.li { text-indent: 0; }
         archive.writestr("META-INF/container.xml", container)
         archive.writestr("OEBPS/content.opf", opf)
         archive.writestr("OEBPS/nav.xhtml", nav)
-        archive.writestr("OEBPS/title.xhtml", title_page)
         archive.writestr("OEBPS/style.css", css)
         for name, chapter in chapters:
             archive.writestr("OEBPS/" + name, chapter_xhtml(chapter, 0))

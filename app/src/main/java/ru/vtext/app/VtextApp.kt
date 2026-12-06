@@ -31,6 +31,9 @@ class VtextApp : Application() {
         container = AppContainer(this, appScope)
         appScope.launch {
             runCatching { container.repository.cleanupOrphans() }
+            // Облачные книги, добавленные по имени файла, получают нормальные
+            // названия и авторов из «Автор_-_Название».
+            runCatching { container.repository.repairCloudTitles() }
             runCatching { container.audioDownloads.cleanupPartials() }
             // Одноразовая уборка встроенных книг прежних версий: не держим
             // главный поток на старте.

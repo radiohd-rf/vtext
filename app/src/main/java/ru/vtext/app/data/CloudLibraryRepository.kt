@@ -476,7 +476,8 @@ class CloudLibraryRepository(
         if (!local) {
             books.saveMeta(
                 existing.copy(
-                    title = item.title,
+                    // Название не перезаписываем именем файла: у старых
+                    // карточек его уже починил BookRepository.repairCloudTitles.
                     format = format,
                     cloudSize = item.sizeBytes,
                     cloudModified = item.modified,
