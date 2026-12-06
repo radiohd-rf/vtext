@@ -82,3 +82,7 @@ MEMORY.md
 # База авторов: кэш ответов и собранные файлы
 /tools/authors/cache/
 /tools/authors/out*/
+
+# Школьная библиотека: кэш и собранные книги
+/tools/books/cache/
+/tools/books/out/
