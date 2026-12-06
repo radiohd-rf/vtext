@@ -1,5 +1,7 @@
 package ru.vtext.app.ui.search
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,41 +18,58 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import ru.vtext.app.R
+import ru.vtext.app.VtextApp
+import ru.vtext.app.data.AuthorBaseStore
 import ru.vtext.app.domain.model.Book
 import ru.vtext.app.domain.model.BookKind
 import ru.vtext.app.ui.components.BookCover
 import ru.vtext.app.ui.library.rememberLibraryViewModel
 import ru.vtext.app.ui.reader.ReaderSearchField
 
-/** Поиск по названию и автору во всей библиотеке. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+/**
+ * Поиск по библиотекам: книги пользователя (личная библиотека и каталог)
+ * и справочник авторов с их произведениями.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     onOpenText: (String) -> Unit,
@@ -60,6 +79,17 @@ fun SearchScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val authorBase = remember {
+        (context.applicationContext as VtextApp).container.authorsBase
+    }
+    val authorState by authorBase.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    var authorHits by remember { mutableStateOf<List<AuthorBaseStore.AuthorHit>>(emptyList()) }
+    var workHits by remember { mutableStateOf<List<AuthorBaseStore.WorkHit>>(emptyList()) }
+    var searchingBase by remember { mutableStateOf(false) }
+    var selectedAuthor by remember { mutableStateOf<AuthorBaseStore.AuthorHit?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.refresh()
@@ -73,8 +103,26 @@ fun SearchScreen(
         snackbarHostState.showSnackbar(error)
         viewModel.dismissError()
     }
+    LaunchedEffect(state.query, authorState.installed) {
+        val query = state.query.trim()
+        if (query.length < 2 || !authorState.installed) {
+            authorHits = emptyList()
+            workHits = emptyList()
+            return@LaunchedEffect
+        }
+        delay(300)
+        searchingBase = true
+        try {
+            authorHits = authorBase.searchAuthors(query)
+            workHits = authorBase.searchWorks(query)
+        } finally {
+            searchingBase = false
+        }
+    }
 
     val results = state.searchBooks(state.query)
+    val hasAny = results.isNotEmpty() || authorHits.isNotEmpty() || workHits.isNotEmpty()
+    val unknownAuthor = stringResource(R.string.unknown_author)
 
     fun open(book: Book) {
         focusManager.clearFocus()
@@ -118,10 +166,23 @@ fun SearchScreen(
                     text = stringResource(R.string.search_prompt),
                     modifier = Modifier.fillMaxSize(),
                 )
-                results.isEmpty() -> SearchHint(
-                    text = stringResource(R.string.search_empty),
+                !hasAny && !searchingBase -> Column(
                     modifier = Modifier.fillMaxSize(),
-                )
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    SearchHint(
+                        text = stringResource(R.string.search_empty),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!authorState.installed) {
+                        AuthorBaseHint(
+                            state = authorState,
+                            onDownload = { authorBase.download(scope) },
+                            onCancel = { authorBase.cancel() },
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        )
+                    }
+                }
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
@@ -132,17 +193,311 @@ fun SearchScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    item(key = "count") {
+                    if (results.isNotEmpty()) {
+                        item(key = "books_header") {
+                            SearchSectionHeader(
+                                text = stringResource(R.string.search_section_books),
+                                count = results.size,
+                            )
+                        }
+                        items(results, key = { "book_${it.id}" }) { book ->
+                            SearchResultRow(book = book, onClick = { open(book) })
+                        }
+                    }
+                    if (authorHits.isNotEmpty()) {
+                        item(key = "authors_header") {
+                            SearchSectionHeader(
+                                text = stringResource(R.string.search_section_authors),
+                                count = authorHits.size,
+                            )
+                        }
+                        items(authorHits, key = { "author_${it.qid}" }) { author ->
+                            AuthorResultRow(author = author, onClick = { selectedAuthor = author })
+                        }
+                    }
+                    if (workHits.isNotEmpty()) {
+                        item(key = "works_header") {
+                            SearchSectionHeader(
+                                text = stringResource(R.string.search_section_works),
+                                count = workHits.size,
+                            )
+                        }
+                        items(workHits, key = { "work_${it.qid}" }) { work ->
+                            WorkResultRow(work = work, onClick = {
+                                selectedAuthor = AuthorBaseStore.AuthorHit(
+                                    qid = work.author,
+                                    name = work.authorName ?: unknownAuthor,
+                                    birth = null,
+                                    death = null,
+                                    citizenship = "",
+                                    occupations = "",
+                                    summary = "",
+                                    image = "",
+                                    ruwiki = "",
+                                    pd = "",
+                                )
+                            })
+                        }
+                    }
+                    if (!authorState.installed) {
+                        item(key = "authors_base_hint") {
+                            AuthorBaseHint(
+                                state = authorState,
+                                onDownload = { authorBase.download(scope) },
+                                onCancel = { authorBase.cancel() },
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
+                    }
+                    if (searchingBase) {
+                        item(key = "searching") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    selectedAuthor?.let { author ->
+        AuthorSheet(
+            author = author,
+            store = authorBase,
+            onDismiss = { selectedAuthor = null },
+        )
+    }
+}
+
+@Composable
+private fun SearchSectionHeader(text: String, count: Int) {
+    Text(
+        text = "$text · $count",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun AuthorResultRow(author: AuthorBaseStore.AuthorHit, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = author.name,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val details = buildList {
+            if (author.birth != null || author.death != null) {
+                add("${author.birth ?: "?"}–${author.death ?: "?"}")
+            }
+            if (author.occupations.isNotBlank()) add(author.occupations)
+        }.joinToString(" · ")
+        if (details.isNotBlank()) {
+            Text(
+                text = details,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (author.summary.isNotBlank()) {
+            Text(
+                text = author.summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkResultRow(work: AuthorBaseStore.WorkHit, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = work.title,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val details = buildList {
+            work.year?.let { add(it.toString()) }
+            work.authorName?.let { add(it) }
+        }.joinToString(" · ")
+        if (details.isNotBlank()) {
+            Text(
+                text = details,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthorSheet(
+    author: AuthorBaseStore.AuthorHit,
+    store: AuthorBaseStore,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var card by remember(author.qid) { mutableStateOf(author) }
+    var works by remember(author.qid) { mutableStateOf<List<AuthorBaseStore.WorkHit>>(emptyList()) }
+    var totalWorks by remember(author.qid) { mutableStateOf(0) }
+    LaunchedEffect(author.qid) {
+        store.author(author.qid)?.let { card = it }
+        totalWorks = store.worksCount(author.qid)
+        works = store.worksOf(author.qid)
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Text(text = card.name, style = MaterialTheme.typography.headlineSmall)
+            val details = buildList {
+                if (card.birth != null || card.death != null) {
+                    add("${card.birth ?: "?"}–${card.death ?: "?"}")
+                }
+                if (card.citizenship.isNotBlank()) add(card.citizenship)
+                if (card.occupations.isNotBlank()) add(card.occupations)
+            }.joinToString(" · ")
+            if (details.isNotBlank()) {
+                Text(
+                    text = details,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            if (card.pd == "pd") {
+                SearchBadge(
+                    text = stringResource(R.string.author_public_domain),
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            if (card.summary.isNotBlank()) {
+                Text(
+                    text = card.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+            if (card.ruwiki.isNotBlank()) {
+                TextButton(
+                    onClick = {
+                        val title = card.ruwiki.replace(' ', '_')
+                        val url = "https://ru.wikipedia.org/wiki/" + Uri.encode(title)
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    },
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Text(stringResource(R.string.author_open_wikipedia))
+                }
+            }
+            if (works.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.author_works, totalWorks),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                )
+                if (totalWorks > works.size) {
+                    Text(
+                        text = stringResource(R.string.author_works_shown, works.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                works.forEach { work ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
                         Text(
-                            text = stringResource(R.string.search_found, results.size),
-                            style = MaterialTheme.typography.labelMedium,
+                            text = work.year?.toString() ?: "—",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+                            modifier = Modifier.width(44.dp),
+                        )
+                        Text(
+                            text = work.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
                         )
                     }
-                    items(results, key = { it.id }) { book ->
-                        SearchResultRow(book = book, onClick = { open(book) })
-                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthorBaseHint(
+    state: AuthorBaseStore.State,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.search_authors_missing),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (state.downloading) {
+                Text(
+                    text = stringResource(
+                        R.string.authors_base_downloading,
+                        (state.progress * 100).toInt(),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LinearProgressIndicator(
+                    progress = { state.progress },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                )
+                TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
+            } else {
+                state.error?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                TextButton(onClick = onDownload) {
+                    Text(stringResource(R.string.search_authors_download))
                 }
             }
         }
@@ -219,8 +574,9 @@ private fun SearchResultRow(book: Book, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SearchBadge(text: String) {
+private fun SearchBadge(text: String, modifier: Modifier = Modifier) {
     Surface(
+        modifier = modifier,
         shape = RoundedCornerShape(6.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,

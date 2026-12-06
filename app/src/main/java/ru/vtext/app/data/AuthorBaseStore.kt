@@ -188,6 +188,144 @@ class AuthorBaseStore(
         _state.value = State(remoteVersion = _state.value.remoteVersion)
     }
 
+    // ------------------------------------------------------------------
+    // Поиск и карточки
+    // ------------------------------------------------------------------
+
+    data class AuthorHit(
+        val qid: String,
+        val name: String,
+        val birth: Int?,
+        val death: Int?,
+        val citizenship: String,
+        val occupations: String,
+        val summary: String,
+        val image: String,
+        val ruwiki: String,
+        val pd: String,
+    )
+
+    data class WorkHit(
+        val qid: String,
+        val author: String,
+        val title: String,
+        val year: Int?,
+        val genre: String,
+        val description: String,
+        val authorName: String?,
+    )
+
+    suspend fun searchAuthors(query: String, limit: Int = 30): List<AuthorHit> =
+        withContext(Dispatchers.IO) {
+            val needle = normalize(query)
+            if (needle.length < 2) return@withContext emptyList()
+            val database = open() ?: return@withContext emptyList()
+            database.use { db ->
+                db.rawQuery(
+                    "SELECT qid, name, birth, death, citizenship, occupations, summary, " +
+                        "image, ruwiki, pd FROM authors WHERE name_norm LIKE ? " +
+                        "ORDER BY death IS NULL, death LIMIT ?",
+                    arrayOf("%$needle%", limit.toString()),
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(authorFrom(cursor))
+                    }
+                }
+            }
+        }
+
+    suspend fun searchWorks(query: String, limit: Int = 30): List<WorkHit> =
+        withContext(Dispatchers.IO) {
+            val needle = normalize(query)
+            if (needle.length < 2) return@withContext emptyList()
+            val database = open() ?: return@withContext emptyList()
+            database.use { db ->
+                db.rawQuery(
+                    "SELECT w.qid, w.author, w.title, w.year, w.genre, w.description, a.name " +
+                        "FROM works w LEFT JOIN authors a ON a.qid = w.author " +
+                        "WHERE w.title_norm LIKE ? ORDER BY w.year IS NULL, w.year LIMIT ?",
+                    arrayOf("%$needle%", limit.toString()),
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(workFrom(cursor))
+                    }
+                }
+            }
+        }
+
+    suspend fun author(qid: String): AuthorHit? = withContext(Dispatchers.IO) {
+        val database = open() ?: return@withContext null
+        database.use { db ->
+            db.rawQuery(
+                "SELECT qid, name, birth, death, citizenship, occupations, summary, " +
+                    "image, ruwiki, pd FROM authors WHERE qid = ?",
+                arrayOf(qid),
+            ).use { cursor ->
+                if (cursor.moveToNext()) authorFrom(cursor) else null
+            }
+        }
+    }
+
+    suspend fun worksOf(qid: String, limit: Int = 300): List<WorkHit> =
+        withContext(Dispatchers.IO) {
+            val database = open() ?: return@withContext emptyList()
+            database.use { db ->
+                db.rawQuery(
+                    "SELECT w.qid, w.author, w.title, w.year, w.genre, w.description, a.name " +
+                        "FROM works w LEFT JOIN authors a ON a.qid = w.author " +
+                        "WHERE w.author = ? ORDER BY w.year IS NULL, w.year LIMIT ?",
+                    arrayOf(qid, limit.toString()),
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(workFrom(cursor))
+                    }
+                }
+            }
+        }
+
+    suspend fun worksCount(qid: String): Int = withContext(Dispatchers.IO) {
+        val database = open() ?: return@withContext 0
+        database.use { db ->
+            db.rawQuery("SELECT COUNT(*) FROM works WHERE author = ?", arrayOf(qid)).use { cursor ->
+                if (cursor.moveToNext()) cursor.getInt(0) else 0
+            }
+        }
+    }
+
+    private fun authorFrom(cursor: android.database.Cursor) = AuthorHit(
+        qid = cursor.getString(0),
+        name = cursor.getString(1),
+        birth = cursor.getIntOrNull(2),
+        death = cursor.getIntOrNull(3),
+        citizenship = cursor.getString(4).orEmpty(),
+        occupations = cursor.getString(5).orEmpty(),
+        summary = cursor.getString(6).orEmpty(),
+        image = cursor.getString(7).orEmpty(),
+        ruwiki = cursor.getString(8).orEmpty(),
+        pd = cursor.getString(9).orEmpty(),
+    )
+
+    private fun workFrom(cursor: android.database.Cursor) = WorkHit(
+        qid = cursor.getString(0),
+        author = cursor.getString(1).orEmpty(),
+        title = cursor.getString(2).orEmpty(),
+        year = cursor.getIntOrNull(3),
+        genre = cursor.getString(4).orEmpty(),
+        description = cursor.getString(5).orEmpty(),
+        authorName = cursor.getString(6),
+    )
+
+    private fun android.database.Cursor.getIntOrNull(index: Int): Int? =
+        if (isNull(index)) null else getInt(index)
+
+    /** Тот же ключ, что при сборке: нижний регистр, ё→е, без пунктуации. */
+    private fun normalize(text: String): String = text
+        .lowercase()
+        .replace('ё', 'е')
+        .replace(Regex("[^\\p{L}\\p{N}\\s-]"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
     private suspend fun fetchManifest(): JSONObject = withContext(Dispatchers.IO) {
         val file = File(context.cacheDir, "authors-manifest.json")
         try {
