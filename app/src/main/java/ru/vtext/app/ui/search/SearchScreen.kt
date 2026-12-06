@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -124,6 +125,14 @@ fun SearchScreen(
     val results = state.searchBooks(state.query)
     val hasAny = results.isNotEmpty() || authorHits.isNotEmpty() || workHits.isNotEmpty()
     val unknownAuthor = stringResource(R.string.unknown_author)
+    val listState = rememberLazyListState()
+
+    // Новый запрос — список снова с начала. Ключ включает сами результаты:
+    // LazyColumn при смене элементов восстанавливает позицию по ключу первого
+    // видимого элемента, и без этого сброс «до» прихода результатов теряется.
+    LaunchedEffect(state.query, authorHits, workHits) {
+        runCatching { listState.scrollToItem(0) }
+    }
 
     fun open(book: Book) {
         focusManager.clearFocus()
@@ -185,6 +194,7 @@ fun SearchScreen(
                     }
                 }
                 else -> LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 20.dp,
