@@ -349,6 +349,18 @@
     <string name="ocr_notification_title">Распознавание скана</string>
     <string name="ocr_notification_pages">Страница %1$d из %2$d</string>
     <string name="ocr_notification_preparing">Подготовка…</string>
+    <string name="authors_base_title">База авторов</string>
+    <string name="authors_base_hint">Справочник российских авторов и их произведений (Wikidata и Википедия). В приложение не входит, скачивается отдельно.</string>
+    <string name="authors_base_missing">Не скачана</string>
+    <string name="authors_base_installed">Версия %1$s</string>
+    <string name="authors_base_stats">Авторов: %1$s · произведений: %2$s</string>
+    <string name="authors_base_size">Размер: %1$s МБ</string>
+    <string name="authors_base_download">Скачать</string>
+    <string name="authors_base_update">Обновить</string>
+    <string name="authors_base_delete">Удалить</string>
+    <string name="authors_base_checking">Проверка обновлений…</string>
+    <string name="authors_base_downloading">Скачивание: %1$d%%</string>
+    <string name="authors_base_update_available">Доступна версия %1$s</string>
     <string name="ocr_models_size">Занято: %1$s МБ</string>
     <string name="ocr_offer_size">В книге примерно %1$d страниц: распознавание займёт около %2$d мин.</string>
 </resources>
