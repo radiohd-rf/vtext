@@ -56,6 +56,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import ru.vtext.app.R
 import ru.vtext.app.ui.components.CircleArrowButton
+import ru.vtext.app.ui.components.DialogTopBar
 
 /**
  * Поле поиска читалки — одно на страницу поиска и на блокнот: одинаковые
@@ -172,30 +173,12 @@ fun ReaderSearchOverlay(
                 .statusBarsPadding()
                 .imePadding(),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircleArrowButton(
-                    onClick = onClose,
-                    iconRes = R.drawable.ic_back_circle,
-                    contentDescription = stringResource(R.string.back),
-                    tint = colors.muted,
-                )
-                Text(
-                    text = stringResource(R.string.reader_search_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = colors.text,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(48.dp))
-            }
+            DialogTopBar(
+                title = stringResource(R.string.reader_search_title),
+                onBack = onClose,
+                titleColor = colors.text,
+                iconTint = colors.muted,
+            )
             ReaderSearchField(
                 value = query,
                 onValueChange = { query = it },

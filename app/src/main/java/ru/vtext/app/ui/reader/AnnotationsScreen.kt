@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import java.util.Calendar
 import ru.vtext.app.R
 import ru.vtext.app.ui.components.CircleArrowButton
+import ru.vtext.app.ui.components.DialogTopBar
 import ru.vtext.app.data.Annotation
 import ru.vtext.app.data.AnnotationKind
 
@@ -104,28 +105,10 @@ fun AnnotationsScreen(
                 .statusBarsPadding()
                 .imePadding(),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircleArrowButton(
-                    onClick = onBack,
-                    iconRes = R.drawable.ic_back_circle,
-                    contentDescription = stringResource(R.string.back),
-                )
-                Text(
-                    text = stringResource(R.string.reader_annotations),
-                    style = MaterialTheme.typography.headlineSmall,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(48.dp))
-            }
+            DialogTopBar(
+                title = stringResource(R.string.reader_annotations),
+                onBack = onBack,
+            )
 
             // Поиск по цитатам и заметкам.
             ReaderSearchField(
@@ -395,32 +378,18 @@ fun NoteEditorScreen(
                 .statusBarsPadding()
                 .imePadding(),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircleArrowButton(
-                    onClick = onCancel,
-                    iconRes = R.drawable.ic_back_circle,
-                    contentDescription = stringResource(R.string.back),
-                )
-                Text(
-                    text = stringResource(R.string.note_new_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onSave) {
-                    Icon(
-                        Icons.Filled.Check,
-                        contentDescription = stringResource(R.string.save),
-                    )
-                }
-            }
+            DialogTopBar(
+                title = stringResource(R.string.note_new_title),
+                onBack = onCancel,
+                actions = {
+                    IconButton(onClick = onSave) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = stringResource(R.string.save),
+                        )
+                    }
+                },
+            )
             Column(
                 Modifier
                     .fillMaxSize()
