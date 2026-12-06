@@ -147,6 +147,28 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
                 onOpenMyBooksList = { filter ->
                     navController.navigate("my-books/$filter")
                 },
+                onOpenAuthor = { qid -> navController.navigate("author/$qid") },
+                onOpenWork = { qid -> navController.navigate("work/$qid") },
+            )
+        }
+        composable(
+            route = "author/{qid}",
+            arguments = listOf(navArgument("qid") { type = NavType.StringType }),
+        ) { entry ->
+            ru.vtext.app.ui.authors.AuthorScreen(
+                qid = entry.arguments?.getString("qid").orEmpty(),
+                onBack = { navController.popBackStack() },
+                onOpenWork = { qid -> navController.navigate("work/$qid") },
+            )
+        }
+        composable(
+            route = "work/{qid}",
+            arguments = listOf(navArgument("qid") { type = NavType.StringType }),
+        ) { entry ->
+            ru.vtext.app.ui.authors.WorkScreen(
+                qid = entry.arguments?.getString("qid").orEmpty(),
+                onBack = { navController.popBackStack() },
+                onOpenAuthor = { qid -> navController.navigate("author/$qid") },
             )
         }
         composable(

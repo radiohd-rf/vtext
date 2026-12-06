@@ -76,6 +76,8 @@ fun MainTabsScreen(
     onOpenAudio: (String) -> Unit,
     onPlayAudio: (String) -> Unit,
     onOpenMyBooksList: (String) -> Unit,
+    onOpenAuthor: (String) -> Unit,
+    onOpenWork: (String) -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val stateHolder = rememberSaveableStateHolder()
@@ -101,6 +103,8 @@ fun MainTabsScreen(
                     MainTab.SEARCH -> SearchScreen(
                         onOpenText = onOpenText,
                         onOpenAudio = onOpenAudio,
+                        onOpenAuthor = onOpenAuthor,
+                        onOpenWork = onOpenWork,
                     )
                     MainTab.SETTINGS -> SettingsScreen(showBack = false)
                 }

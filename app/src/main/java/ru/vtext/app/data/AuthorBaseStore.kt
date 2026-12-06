@@ -213,6 +213,7 @@ class AuthorBaseStore(
         val genre: String,
         val description: String,
         val authorName: String?,
+        val ruwiki: String,
     )
 
     suspend fun searchAuthors(query: String, limit: Int = 30): List<AuthorHit> =
@@ -247,7 +248,7 @@ class AuthorBaseStore(
             val database = open() ?: return@withContext emptyList()
             database.use { db ->
                 db.rawQuery(
-                    "SELECT w.qid, w.author, w.title, w.year, w.genre, w.description, a.name " +
+                    "SELECT w.qid, w.author, w.title, w.year, w.genre, w.description, a.name, w.ruwiki " +
                         "FROM works w LEFT JOIN authors a ON a.qid = w.author " +
                         "WHERE $where ORDER BY w.year IS NULL, w.year LIMIT ?",
                     args.toTypedArray(),
@@ -277,7 +278,7 @@ class AuthorBaseStore(
             val database = open() ?: return@withContext emptyList()
             database.use { db ->
                 db.rawQuery(
-                    "SELECT w.qid, w.author, w.title, w.year, w.genre, w.description, a.name " +
+                    "SELECT w.qid, w.author, w.title, w.year, w.genre, w.description, a.name, w.ruwiki " +
                         "FROM works w LEFT JOIN authors a ON a.qid = w.author " +
                         "WHERE w.author = ? ORDER BY w.year IS NULL, w.year LIMIT ?",
                     arrayOf(qid, limit.toString()),
@@ -288,6 +289,20 @@ class AuthorBaseStore(
                 }
             }
         }
+
+    suspend fun work(qid: String): WorkHit? = withContext(Dispatchers.IO) {
+        val database = open() ?: return@withContext null
+        database.use { db ->
+            db.rawQuery(
+                "SELECT w.qid, w.author, w.title, w.year, w.genre, w.description, a.name, w.ruwiki " +
+                    "FROM works w LEFT JOIN authors a ON a.qid = w.author " +
+                    "WHERE w.qid = ? LIMIT 1",
+                arrayOf(qid),
+            ).use { cursor ->
+                if (cursor.moveToNext()) workFrom(cursor) else null
+            }
+        }
+    }
 
     suspend fun worksCount(qid: String): Int = withContext(Dispatchers.IO) {
         val database = open() ?: return@withContext 0
@@ -319,6 +334,7 @@ class AuthorBaseStore(
         genre = cursor.getString(4).orEmpty(),
         description = cursor.getString(5).orEmpty(),
         authorName = cursor.getString(6),
+        ruwiki = cursor.getString(7).orEmpty(),
     )
 
     private fun android.database.Cursor.getIntOrNull(index: Int): Int? =

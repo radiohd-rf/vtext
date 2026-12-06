@@ -19,10 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,7 +28,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -39,7 +36,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +72,8 @@ import ru.vtext.app.ui.reader.ReaderSearchField
 fun SearchScreen(
     onOpenText: (String) -> Unit,
     onOpenAudio: (String) -> Unit,
+    onOpenAuthor: (String) -> Unit,
+    onOpenWork: (String) -> Unit,
 ) {
     val viewModel = rememberLibraryViewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -91,7 +89,6 @@ fun SearchScreen(
     var authorHits by remember { mutableStateOf<List<AuthorBaseStore.AuthorHit>>(emptyList()) }
     var workHits by remember { mutableStateOf<List<AuthorBaseStore.WorkHit>>(emptyList()) }
     var searchingBase by remember { mutableStateOf(false) }
-    var selectedAuthor by remember { mutableStateOf<AuthorBaseStore.AuthorHit?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.refresh()
@@ -124,7 +121,6 @@ fun SearchScreen(
 
     val results = state.searchBooks(state.query)
     val hasAny = results.isNotEmpty() || authorHits.isNotEmpty() || workHits.isNotEmpty()
-    val unknownAuthor = stringResource(R.string.unknown_author)
     val listState = rememberLazyListState()
 
     // Новый запрос — список снова с начала. Ключ включает сами результаты:
@@ -223,7 +219,7 @@ fun SearchScreen(
                             )
                         }
                         items(authorHits, key = { "author_${it.qid}" }) { author ->
-                            AuthorResultRow(author = author, onClick = { selectedAuthor = author })
+                            AuthorResultRow(author = author, onClick = { onOpenAuthor(author.qid) })
                         }
                     }
                     if (workHits.isNotEmpty()) {
@@ -234,20 +230,7 @@ fun SearchScreen(
                             )
                         }
                         items(workHits, key = { "work_${it.qid}" }) { work ->
-                            WorkResultRow(work = work, onClick = {
-                                selectedAuthor = AuthorBaseStore.AuthorHit(
-                                    qid = work.author,
-                                    name = work.authorName ?: unknownAuthor,
-                                    birth = null,
-                                    death = null,
-                                    citizenship = "",
-                                    occupations = "",
-                                    summary = "",
-                                    image = "",
-                                    ruwiki = "",
-                                    pd = "",
-                                )
-                            })
+                            WorkResultRow(work = work, onClick = { onOpenWork(work.qid) })
                         }
                     }
                     if (!authorState.installed) {
@@ -275,13 +258,6 @@ fun SearchScreen(
         }
     }
 
-    selectedAuthor?.let { author ->
-        AuthorSheet(
-            author = author,
-            store = authorBase,
-            onDismiss = { selectedAuthor = null },
-        )
-    }
 }
 
 @Composable
@@ -372,121 +348,6 @@ private fun WorkResultRow(work: AuthorBaseStore.WorkHit, onClick: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AuthorSheet(
-    author: AuthorBaseStore.AuthorHit,
-    store: AuthorBaseStore,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var card by remember(author.qid) { mutableStateOf(author) }
-    var works by remember(author.qid) { mutableStateOf<List<AuthorBaseStore.WorkHit>>(emptyList()) }
-    var totalWorks by remember(author.qid) { mutableStateOf(0) }
-    LaunchedEffect(author.qid) {
-        store.author(author.qid)?.let { card = it }
-        totalWorks = store.worksCount(author.qid)
-        works = store.worksOf(author.qid)
-    }
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (card.image.isNotBlank()) {
-                    RemotePortrait(
-                        url = card.image,
-                        contentDescription = card.name,
-                        modifier = Modifier.size(72.dp),
-                    )
-                    Spacer(Modifier.width(16.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(text = card.name, style = MaterialTheme.typography.headlineSmall)
-                    val details = buildList {
-                        if (card.birth != null || card.death != null) {
-                            add("${card.birth ?: "?"}–${card.death ?: "?"}")
-                        }
-                        if (card.citizenship.isNotBlank()) add(card.citizenship)
-                        if (card.occupations.isNotBlank()) add(card.occupations)
-                    }.joinToString(" · ")
-                    if (details.isNotBlank()) {
-                        Text(
-                            text = details,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                }
-            }
-            if (card.pd == "pd") {
-                SearchBadge(
-                    text = stringResource(R.string.author_public_domain),
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-            if (card.summary.isNotBlank()) {
-                Text(
-                    text = card.summary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-            }
-            if (card.ruwiki.isNotBlank()) {
-                TextButton(
-                    onClick = {
-                        val title = card.ruwiki.replace(' ', '_')
-                        val url = "https://ru.wikipedia.org/wiki/" + Uri.encode(title)
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    },
-                    contentPadding = PaddingValues(0.dp),
-                ) {
-                    Text(stringResource(R.string.author_open_wikipedia))
-                }
-            }
-            if (works.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.author_works, totalWorks),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                )
-                if (totalWorks > works.size) {
-                    Text(
-                        text = stringResource(R.string.author_works_shown, works.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                works.forEach { work ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Text(
-                            text = work.year?.toString() ?: "—",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(44.dp),
-                        )
-                        Text(
-                            text = work.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
         }
     }
 }
