@@ -95,7 +95,8 @@ fun SearchScreen(
     LaunchedEffect(Unit) {
         viewModel.refresh()
         viewModel.openAfterDownload.collect { id ->
-            viewModel.markOpened(id)
+            // Поиск — только просмотр: не отмечаем книгу открытой, иначе она
+            // всплывает в «Моих книгах» и меняет порядок личной библиотеки.
             onOpenText(id)
         }
     }
@@ -147,7 +148,6 @@ fun SearchScreen(
 
     fun open(book: Book) {
         focusManager.clearFocus()
-        viewModel.markOpened(book.id)
         when {
             book.kind == BookKind.AUDIO -> onOpenAudio(book.id)
             state.isLocal(book) -> onOpenText(book.id)
