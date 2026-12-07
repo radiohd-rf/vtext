@@ -302,32 +302,79 @@ def merge_short_leading(book: Book) -> Book:
 
 
 def work_description(author: str, title: str) -> str:
-    """Короткое описание произведения из Wikidata (одна строка)."""
-    # Ищем по названию: wbsearchentities не любит «название + фамилию» строкой.
-    query = title.strip()
+    """Короткое описание произведения из Wikidata.
+
+    Берём только элементы, у которых в авторах (P50) есть этот писатель:
+    иначе на «Двенадцать» приходит фильм Шумахера, на «Грозу» — погода,
+    а на «Тоску» — опера Пуччини.
+    """
+    surname = (author.split()[-1] if author.split() else "").lower()
 
     def fetch():
-        return wikidata({
+        found = wikidata({
             "action": "wbsearchentities", "format": "json",
             "language": "ru", "uselang": "ru", "type": "item",
-            "limit": "5", "search": query,
+            "limit": "10", "search": title.strip(),
         })
+        ids = [item.get("id") for item in found.get("search", []) if item.get("id")]
+        if not ids:
+            return {"description": ""}
+        data = wikidata({
+            "action": "wbgetentities", "format": "json", "languages": "ru|en",
+            "props": "labels|descriptions|claims", "claims": "P50",
+            "ids": "|".join(ids[:10]),
+        })
+        entities = data.get("entities", {})
+        author_ids = set()
+        for entity in entities.values():
+            for claim in (entity.get("claims", {}).get("P50") or []):
+                value = claim.get("mainsnak", {}).get("datavalue", {}).get("value", {})
+                if isinstance(value, dict) and value.get("id"):
+                    author_ids.add(value["id"])
+        labels = {}
+        if author_ids:
+            names = wikidata({
+                "action": "wbgetentities", "format": "json", "languages": "ru|en",
+                "props": "labels", "ids": "|".join(sorted(author_ids)),
+            })
+            for qid, entity in names.get("entities", {}).items():
+                for code in ("ru", "en"):
+                    label = (entity.get("labels", {}).get(code) or {}).get("value")
+                    if label:
+                        labels[qid] = label.lower()
+                        break
+        best = ""
+        for qid, entity in entities.items():
+            author_ids_here = [
+                claim.get("mainsnak", {}).get("datavalue", {}).get("value", {}).get("id")
+                for claim in (entity.get("claims", {}).get("P50") or [])
+            ]
+            if not any(surname and surname in labels.get(aid, "") for aid in author_ids_here if aid):
+                continue
+            description = ""
+            for code in ("ru", "en"):
+                description = (entity.get("descriptions", {}).get(code) or {}).get("value") or ""
+                if description:
+                    break
+            if not description:
+                continue
+            label = ""
+            for code in ("ru", "en"):
+                label = (entity.get("labels", {}).get(code) or {}).get("value") or ""
+                if label:
+                    break
+            if label.lower() == title.lower():
+                return {"description": description}
+            if not best:
+                best = description
+        return {"description": best}
 
     data = cached(
         "desc_" + re.sub(r"[^\w]+", "_", title)[:100] + ".json",
-        lambda value: isinstance(value, dict) and bool(value.get("search")),
+        lambda value: isinstance(value, dict) and "description" in value,
         fetch,
     )
-    for item in data.get("search", []):
-        description = (item.get("description") or "").strip()
-        label = (item.get("label") or "").strip()
-        if description and label.lower() == title.lower():
-            return description
-    for item in data.get("search", []):
-        description = (item.get("description") or "").strip()
-        if description:
-            return description
-    return ""
+    return (data.get("description") or "").strip()
 
 
 def build_book(author: str, title: str, page: str) -> Book | None:

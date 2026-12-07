@@ -2,6 +2,7 @@ package ru.vtext.app.data
 
 import android.content.Context
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -385,6 +386,34 @@ class CloudLibraryRepository(
         return book
     }
 
+    /** Описания из catalog.json публичной папки: имя файла → аннотация. */
+    private val catalogCache = ConcurrentHashMap<String, Map<String, String>>()
+
+    private suspend fun descriptionsFor(connection: CloudConnection): Map<String, String> {
+        catalogCache[connection.publicKey]?.let { return it }
+        val map = runCatching {
+            val temp = File(context.cacheDir, "catalog-${UUID.randomUUID()}.json")
+            try {
+                yandex.downloadTo(connection.publicKey, "/catalog.json", temp)
+                val array = org.json.JSONArray(temp.readText())
+                buildMap {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val file = item.optString("file")
+                        val description = item.optString("description")
+                        if (file.isNotBlank() && description.isNotBlank()) {
+                            put(file, description)
+                        }
+                    }
+                }
+            } finally {
+                temp.delete()
+            }
+        }.getOrDefault(emptyMap())
+        catalogCache[connection.publicKey] = map
+        return map
+    }
+
     private suspend fun createText(connection: CloudConnection, item: CloudTextBook): Book {
         val format = books.formatOf(item.name)
             ?: throw IllegalArgumentException("Формат ${item.name} не поддерживается")
@@ -397,6 +426,7 @@ class CloudLibraryRepository(
             cloudPath = item.path,
             cloudSize = item.sizeBytes,
             cloudModified = item.modified,
+            description = descriptionsFor(connection)[item.name],
         )
     }
 
@@ -478,6 +508,8 @@ class CloudLibraryRepository(
                 existing.copy(
                     // Название не перезаписываем именем файла: у старых
                     // карточек его уже починил BookRepository.repairCloudTitles.
+                    description = existing.description
+                        ?: descriptionsFor(connection)[item.name],
                     format = format,
                     cloudSize = item.sizeBytes,
                     cloudModified = item.modified,

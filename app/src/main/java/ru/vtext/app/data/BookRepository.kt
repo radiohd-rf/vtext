@@ -273,6 +273,7 @@ class BookRepository(private val context: Context) {
         cloudPath: String,
         cloudSize: Long,
         cloudModified: String?,
+        description: String? = null,
     ): Book = withContext(Dispatchers.IO) {
         val id = UUID.randomUUID().toString()
         val dir = File(root, id).apply { mkdirs() }
@@ -281,6 +282,7 @@ class BookRepository(private val context: Context) {
             id = id,
             title = title,
             author = author,
+            description = description,
             format = format,
             addedAt = System.currentTimeMillis(),
             preset = TextPreset.AUTO,
