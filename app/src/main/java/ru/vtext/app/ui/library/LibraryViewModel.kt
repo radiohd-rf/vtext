@@ -114,14 +114,7 @@ data class LibraryUiState(
     /** Личная полка: локальные книги и добавленные из каталога. */
     val myBooks: List<Book>
         get() = books
-            .filter { book ->
-                if (book.cloudKey == SCHOOL_LIBRARY_PUBLIC_KEY) {
-                    // Школьная программа — только если уже начали читать.
-                    positions[book.id]?.started == true
-                } else {
-                    isMine(book)
-                }
-            }
+            .filter { isMine(it) }
             .sortedWith(sort.comparator(flags))
 
     /** Облачный каталог: подключённые папки, кроме встроенной школьной. */
@@ -310,10 +303,7 @@ class LibraryViewModel(
                         // книга из каталога, которую слушали/читали, тоже попадает сюда.
                         // `started` — страховка для старых установок, где прогресс есть,
                         // а метки открытия ещё не было.
-                        // Для школьной программы нужен именно прогресс чтения,
-                        // а не просто отметка «открыта».
-                        val school = book.cloudKey == SCHOOL_LIBRARY_PUBLIC_KEY
-                        (!school || started) && (opened || started) && local
+                        (opened || started) && local
                     }
                     .sortedByDescending {
                         (flags[it.id]?.lastOpenedAt ?: 0L).takeIf { at -> at > 0L }

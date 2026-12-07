@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.vtext.app.R
+import ru.vtext.app.data.SCHOOL_LIBRARY_PUBLIC_KEY
 import ru.vtext.app.domain.model.BookKind
 import ru.vtext.app.ui.components.BookCover
 import ru.vtext.app.ui.components.CircleArrowButton
@@ -203,6 +204,11 @@ private fun startReading(
     onListenAudio: (String) -> Unit,
 ) {
     viewModel.markOpened(book.id)
+    // Книга школьной базы после нажатия «Читать» становится «моей»:
+    // она уже скачивается на устройство и должна быть в «Моих книгах».
+    if (book.cloudKey == SCHOOL_LIBRARY_PUBLIC_KEY) {
+        viewModel.addToMyBooks(book)
+    }
     when {
         book.kind == BookKind.AUDIO -> onListenAudio(book.id)
         state.isLocal(book) -> onReadText(book.id)
