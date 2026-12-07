@@ -276,7 +276,24 @@ class LibraryViewModel(
                 val ids = books.mapTo(HashSet()) { it.id }
                 val downloaded = repository.downloadedTextIds(books)
                 val positions = readPositions(books)
-                val flags = bookFlagsStore.all()
+                // Книгу уже начали читать — она должна быть в «Моих книгах».
+                // Чинит и старые установки, где школьная книга была открыта
+                // до появления флага, и книги каталога с прогрессом.
+                val initialFlags = bookFlagsStore.all()
+                val startedWithoutFlag = books.filter { book ->
+                    val flags = initialFlags[book.id]
+                    val active = positions[book.id]?.started == true ||
+                        (flags?.lastOpenedAt ?: 0L) > 0L
+                    active && flags?.inMyBooks != true
+                }
+                if (startedWithoutFlag.isNotEmpty()) {
+                    startedWithoutFlag.forEach { bookFlagsStore.setInMyBooks(it.id, true) }
+                }
+                val flags = if (startedWithoutFlag.isEmpty()) {
+                    initialFlags
+                } else {
+                    bookFlagsStore.all()
+                }
                 // Отметки о скачанных дорожках нужны и для «На устройстве»,
                 // и для шторки действий; seed дешёвый (читает tracks.json).
                 books.filter { it.kind == BookKind.AUDIO }
