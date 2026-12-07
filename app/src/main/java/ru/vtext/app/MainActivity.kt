@@ -149,6 +149,18 @@ private fun VtextNavHost(pendingBookId: String?, onBookConsumed: () -> Unit) {
                 },
                 onOpenAuthor = { qid -> navController.navigate("author/$qid") },
                 onOpenWork = { qid -> navController.navigate("work/$qid") },
+                onPreview = { bookId -> navController.navigate("preview/$bookId") },
+            )
+        }
+        composable(
+            route = "preview/{bookId}",
+            arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
+        ) { entry ->
+            ru.vtext.app.ui.book.BookPreviewScreen(
+                bookId = entry.arguments?.getString("bookId").orEmpty(),
+                onBack = { navController.popBackStack() },
+                onReadText = { id -> navController.navigate("reader/$id") },
+                onListenAudio = { id -> navController.navigate("audio/$id") },
             )
         }
         composable(

@@ -33,7 +33,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -58,7 +57,6 @@ import kotlinx.coroutines.delay
 import ru.vtext.app.R
 import ru.vtext.app.VtextApp
 import ru.vtext.app.data.AuthorApi
-import ru.vtext.app.data.SCHOOL_LIBRARY_PUBLIC_KEY
 import ru.vtext.app.domain.model.Book
 import ru.vtext.app.domain.model.BookKind
 import ru.vtext.app.ui.components.BookCover
@@ -73,10 +71,9 @@ import ru.vtext.app.ui.reader.ReaderSearchField
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
-    onOpenText: (String) -> Unit,
-    onOpenAudio: (String) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenWork: (String) -> Unit,
+    onPreview: (String) -> Unit,
 ) {
     val viewModel = rememberLibraryViewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -95,11 +92,6 @@ fun SearchScreen(
 
     LaunchedEffect(Unit) {
         viewModel.refresh()
-        viewModel.openAfterDownload.collect { id ->
-            // Поиск — только просмотр: не отмечаем книгу открытой, иначе она
-            // всплывает в «Моих книгах» и меняет порядок личной библиотеки.
-            onOpenText(id)
-        }
     }
     LaunchedEffect(state.error) {
         val error = state.error ?: return@LaunchedEffect
@@ -145,15 +137,6 @@ fun SearchScreen(
     // видимого элемента, и без этого сброс «до» прихода результатов теряется.
     LaunchedEffect(state.query, authorHits, workHits) {
         runCatching { listState.scrollToItem(0) }
-    }
-
-    fun open(book: Book) {
-        focusManager.clearFocus()
-        when {
-            book.kind == BookKind.AUDIO -> onOpenAudio(book.id)
-            state.isLocal(book) -> onOpenText(book.id)
-            else -> viewModel.downloadText(book, openWhenDone = true)
-        }
     }
 
     Scaffold(
@@ -225,7 +208,10 @@ fun SearchScreen(
                             )
                         }
                         items(results, key = { "book_${it.id}" }) { book ->
-                            SearchResultRow(book = book, onClick = { open(book) })
+                            SearchResultRow(book = book, onClick = {
+                                focusManager.clearFocus()
+                                onPreview(book.id)
+                            })
                         }
                     }
                     if (authorHits.isNotEmpty()) {
@@ -423,15 +409,6 @@ private fun SearchResultRow(book: Book, onClick: () -> Unit) {
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-        }
-        // Книга из встроенной школьной библиотеки: явная кнопка запуска чтения.
-        if (book.cloudKey == SCHOOL_LIBRARY_PUBLIC_KEY) {
-            TextButton(
-                onClick = onClick,
-                contentPadding = PaddingValues(horizontal = 12.dp),
-            ) {
-                Text(stringResource(R.string.player_open_reader))
             }
         }
     }

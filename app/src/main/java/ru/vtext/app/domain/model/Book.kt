@@ -39,6 +39,8 @@ data class Book(
     val id: String,
     val title: String,
     val author: String?,
+    /** Аннотация из метаданных книги (EPUB dc:description), если была. */
+    val description: String? = null,
     /** Для аудиокниг формат текста отсутствует: у них есть дорожки. */
     val format: BookFormat? = null,
     val addedAt: Long,
@@ -74,4 +76,5 @@ data class ParsedBook(
     val title: String,
     val author: String?,
     val chapters: List<Chapter>,
+    val description: String? = null,
 )

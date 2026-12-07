@@ -845,6 +845,7 @@ class BookRepository(private val context: Context) {
             .put("id", book.id)
             .put("title", book.title)
             .put("author", book.author)
+            .put("description", book.description.orEmpty())
             .put("format", book.format?.name ?: "")
             .put("kind", book.kind.name)
             .put("addedAt", book.addedAt)
@@ -906,6 +907,7 @@ class BookRepository(private val context: Context) {
                 id = json.optString("id", dir.name),
                 title = json.optString("title", "Без названия"),
                 author = json.optString("author").ifBlank { null },
+                description = json.optString("description").ifBlank { null },
                 format = json.optString("format").ifBlank { null }
                     ?.let { runCatching { BookFormat.valueOf(it) }.getOrNull() },
                 addedAt = json.optLong("addedAt", 0L),

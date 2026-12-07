@@ -354,6 +354,11 @@
     <string name="search_section_works">Произведения</string>
     <string name="author_works_shown">Показаны первые %1$d</string>
     <string name="data_load_error">Не удалось загрузить данные. Проверьте связь.</string>
+    <string name="book_preview_title">Книга</string>
+    <string name="book_preview_read">Читать</string>
+    <string name="book_preview_listen">Слушать</string>
+    <string name="book_preview_retry">Повторить</string>
+    <string name="book_preview_downloading">Скачивание: %1$d%%</string>
     <string name="author_page_title">Автор</string>
     <string name="work_page_title">Книга</string>
     <string name="work_author_link">Страница автора</string>

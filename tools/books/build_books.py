@@ -27,6 +27,7 @@ from pathlib import Path
 from bs4 import BeautifulSoup, NavigableString
 
 API = "https://ru.wikisource.org/w/api.php"
+WIKIDATA = "https://www.wikidata.org/w/api.php"
 UA = "vtext-books/1.0 (https://github.com/radiohd-rf/vtext)"
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache"
@@ -95,6 +96,7 @@ class Book:
     title: str
     page: str
     chapters: list[Chapter] = field(default_factory=list)
+    description: str = ""
 
     @property
     def words(self) -> int:
@@ -136,6 +138,20 @@ def api(params: dict, retries: int = 5) -> dict:
                 raise
             time.sleep(min(20, 2 * attempt))
     raise RuntimeError("api")
+
+
+def wikidata(params: dict, retries: int = 5) -> dict:
+    url = WIKIDATA + "?" + urllib.parse.urlencode(params)
+    for attempt in range(1, retries + 1):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except Exception:
+            if attempt == retries:
+                raise
+            time.sleep(min(15, 2 * attempt))
+    raise RuntimeError("wikidata")
 
 
 def page_exists(title: str) -> bool:
@@ -285,6 +301,35 @@ def merge_short_leading(book: Book) -> Book:
     return book
 
 
+def work_description(author: str, title: str) -> str:
+    """Короткое описание произведения из Wikidata (одна строка)."""
+    # Ищем по названию: wbsearchentities не любит «название + фамилию» строкой.
+    query = title.strip()
+
+    def fetch():
+        return wikidata({
+            "action": "wbsearchentities", "format": "json",
+            "language": "ru", "uselang": "ru", "type": "item",
+            "limit": "5", "search": query,
+        })
+
+    data = cached(
+        "desc_" + re.sub(r"[^\w]+", "_", title)[:100] + ".json",
+        lambda value: isinstance(value, dict) and bool(value.get("search")),
+        fetch,
+    )
+    for item in data.get("search", []):
+        description = (item.get("description") or "").strip()
+        label = (item.get("label") or "").strip()
+        if description and label.lower() == title.lower():
+            return description
+    for item in data.get("search", []):
+        description = (item.get("description") or "").strip()
+        if description:
+            return description
+    return ""
+
+
 def build_book(author: str, title: str, page: str) -> Book | None:
     root = parse_page(page)
     if not root:
@@ -294,7 +339,8 @@ def build_book(author: str, title: str, page: str) -> Book | None:
     root_words = sum(len(block.text.split()) for block in blocks)
     if root_words >= 500:
         # Основная страница уже содержит книгу (а подстраницы — другие издания).
-        book = Book(author=author, title=title, page=page)
+        book = Book(author=author, title=title, page=page,
+                    description=work_description(author, title))
         book.chapters = split_chapters(title, blocks)
         return merge_short_leading(book) if book.chapters else None
     children = subpages(page)
@@ -307,7 +353,8 @@ def build_book(author: str, title: str, page: str) -> Book | None:
     ]
     leaves.sort(key=natural_key)
 
-    book = Book(author=author, title=title, page=page)
+    book = Book(author=author, title=title, page=page,
+                description=work_description(author, title))
     if leaves:
         for leaf in leaves:
             parsed = parse_page(leaf)
@@ -388,6 +435,7 @@ def write_epub(book: Book, target: Path) -> None:
     <dc:identifier id="bookid">{escape(identifier)}</dc:identifier>
     <dc:title>{escape(book.title)}</dc:title>
     <dc:creator>{escape(book.author)}</dc:creator>
+    {f'<dc:description>{escape(book.description)}</dc:description>' if book.description else ''}
     <dc:language>ru</dc:language>
     <dc:source>{escape(source)}</dc:source>
     <dc:rights>Общественное достояние</dc:rights>

@@ -154,6 +154,7 @@ private val audioMimeTypes = arrayOf(
 fun LibraryScreen(
     onOpenBook: (String) -> Unit,
     onOpenAudio: (String) -> Unit,
+    onPreview: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as VtextApp).container
@@ -284,20 +285,10 @@ fun LibraryScreen(
                         audioDownloads = state.audioDownloads,
                         downloaded = state.downloaded,
                         listState = listState,
-                        onOpen = { id ->
-                            val target = catalog.firstOrNull { it.id == id }
-                            if (target != null && !state.isLocal(target)) {
-                                // Книга только в облаке: сначала скачиваем, потом открываем.
-                                viewModel.downloadText(target, openWhenDone = true)
-                            } else {
-                                viewModel.markOpened(id)
-                                if (target?.kind == BookKind.AUDIO) {
-                                    onOpenAudio(id)
-                                } else {
-                                    onOpenBook(id)
-                                }
-                            }
-                        },
+                        // Тап по карточке открывает превью: постер, автор,
+                        // описание и кнопка «Читать». Скачивание и чтение —
+                        // уже оттуда.
+                        onOpen = { id -> onPreview(id) },
                         onDownload = { book ->
                             if (book.kind == BookKind.AUDIO) {
                                 viewModel.downloadAudio(book.id)
