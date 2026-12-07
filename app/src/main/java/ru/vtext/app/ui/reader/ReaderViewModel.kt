@@ -113,6 +113,8 @@ data class ReaderUiState(
     val startIndex: Int = 0,
     val chapterIndex: Int = 0,
     val segmentIndex: Int = 0,
+    /** Смещение внутри абзаца: страница может начинаться в середине длинного абзаца. */
+    val charOffset: Int = 0,
     val style: ReaderStyle = ReaderStyle(),
     val bookmarks: List<Bookmark> = emptyList(),
     /** Сохранённые цитаты и заметки книги. */
@@ -174,9 +176,12 @@ class ReaderViewModel(
                         },
                     ))
             val (savedChapter, savedSegment) = progressStore.load(bookId)
+            val savedOffset = progressStore.offset(bookId)
             // Переход из плеера озвучки важнее сохранённого прогресса.
             val chapter = if (startChapter >= 0) startChapter else savedChapter
             val segment = if (startChapter >= 0 && startSegment >= 0) startSegment else savedSegment
+            // Смещение внутри абзаца применимо, только если открываем то же место.
+            val offset = if (chapter == savedChapter && segment == savedSegment) savedOffset else 0
             val safeChapter = chapter.coerceIn(0, (book.chapters.size - 1).coerceAtLeast(0))
             val startIndex = items.indexOfFirst {
                 it is ReaderItem.Paragraph &&
@@ -191,6 +196,7 @@ class ReaderViewModel(
                 startIndex = startIndex,
                 chapterIndex = safeChapter,
                 segmentIndex = segment,
+                charOffset = offset,
                 style = settings.toStyle(),
                 bookmarks = bookmarks.list(bookId),
                 annotations = annotationStore.list(bookId),
@@ -272,21 +278,26 @@ class ReaderViewModel(
         chapterStartIndex(_state.value.items, chapterIndex)
 
     /** Явный переход (оглавление, закладка): фиксируем главу/абзац без опоры на прокрутку. */
-    fun selectPosition(chapterIndex: Int, segmentIndex: Int) {
+    fun selectPosition(chapterIndex: Int, segmentIndex: Int, charOffset: Int = 0) {
         val index = itemIndexFor(chapterIndex, segmentIndex)
         progressStore.save(
             bookId,
             chapterIndex,
             segmentIndex,
             bookPercent(_state.value.book?.chapters.orEmpty(), chapterIndex, segmentIndex),
+            charOffset,
         )
         _state.update {
             it.copy(
                 chapterIndex = chapterIndex,
                 segmentIndex = segmentIndex,
+                charOffset = charOffset.coerceAtLeast(0),
                 positionIndex = index,
             )
         }
+        // Мини-плеер запоминает то же место, что и прогресс: иначе после
+        // листания страниц «Читать» открывал старый фрагмент.
+        updateReadingSession(chapterIndex, segmentIndex)
     }
 
     fun setStyle(style: ReaderStyle) {

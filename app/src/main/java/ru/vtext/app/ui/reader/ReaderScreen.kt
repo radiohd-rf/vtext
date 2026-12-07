@@ -450,6 +450,22 @@ fun ReaderScreen(
         }
     }
 
+    // Первая вёрстка: страницы собираем от начала главы и открываем ту, на которой
+    // остановились. Если верстать от места чтения, счётчик страниц начинался бы
+    // с «1 из N», а страница — с начала абзаца, в середине которого остановились.
+    var initialJumpDone by remember { mutableStateOf(false) }
+    LaunchedEffect(state.book?.id, state.loading, style.scrollMode) {
+        if (initialJumpDone || state.loading || style.scrollMode) return@LaunchedEffect
+        initialJumpDone = true
+        jumpChapter = state.chapterIndex
+        jumpSegment = state.segmentIndex
+        jumpOffset = state.charOffset
+        anchorChapter = state.chapterIndex
+        anchorSegment = 0
+        anchorOffset = 0
+        pagingGeneration += 1
+    }
+
     // Шторка оглавления — 3/4 высоты окна (минус ручка шторки, иначе она
     // получается выше): так её якоря «скрыто/раскрыто» далеко друг от друга и
     // анимация с протяжкой ведут себя стабильно.
@@ -519,7 +535,7 @@ fun ReaderScreen(
                 if (anchorChapter != state.chapterIndex) {
                     anchorChapter = state.chapterIndex
                     anchorSegment = state.segmentIndex
-                    anchorOffset = 0
+                    anchorOffset = state.charOffset
                 }
                 if (pagesChapter != state.chapterIndex) {
                     pages = emptyList()
@@ -581,7 +597,7 @@ fun ReaderScreen(
                         it.chapterIndex == block.chapterIndex &&
                         it.segmentIndex == block.segmentIndex
                 }
-                viewModel.selectPosition(block.chapterIndex, block.segmentIndex ?: 0)
+                viewModel.selectPosition(block.chapterIndex, block.segmentIndex ?: 0, block.charOffset)
             }
 
             fun commitNextPage() {
