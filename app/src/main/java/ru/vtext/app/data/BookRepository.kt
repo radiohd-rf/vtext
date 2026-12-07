@@ -267,13 +267,26 @@ class BookRepository(private val context: Context) {
     /** Забывает книгу, прочитанную из памяти (например, при удалении). */
     fun forgetEphemeral(bookId: String) {
         File(context.cacheDir, "read-$bookId.epub").delete()
-        val cached = cache[bookId] ?: return
-        if (!File(root, bookId).isDirectory) cache.remove(bookId)
+        cache.remove(bookId)
     }
 
-    /** Книга, уже разобранная в этой сессии из памяти (на диске её нет). */
-    fun ephemeralBook(bookId: String): Book? =
-        cache[bookId]?.takeIf { it.chapters.isNotEmpty() && !File(root, bookId).isDirectory }
+    /** Книга живёт только в памяти: текст разобран, но в папке нет ни глав, ни исходника. */
+    private fun isEphemeral(book: Book): Boolean =
+        book.kind == BookKind.TEXT && book.chapters.isNotEmpty() &&
+            !hasReadableContent(book) && !hasSourceFile(book)
+
+    /** id книг, которые читаются из памяти (разобраны в сессии или лежат в кэше). */
+    fun ephemeralIds(): Set<String> {
+        val result = cache.values.filter { isEphemeral(it) }.mapTo(HashSet()) { it.id }
+        context.cacheDir.listFiles()?.forEach { file ->
+            val name = file.name
+            if (name.startsWith("read-") && name.endsWith(".epub")) {
+                val id = name.removePrefix("read-").removeSuffix(".epub")
+                if (id.isNotBlank()) result += id
+            }
+        }
+        return result
+    }
 
     /** «Ф_М_Достоевский_-_Белые_ночи.epub» → («Белые ночи», «Ф. М. Достоевский»). */
     private fun cloudNameParts(fileName: String): Pair<String, String?> {

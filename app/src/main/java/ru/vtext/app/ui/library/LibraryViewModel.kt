@@ -220,8 +220,9 @@ class LibraryViewModel(
             val key = book.cloudKey ?: return@launch
             val path = book.cloudPath ?: return@launch
             _state.update { it.copy(error = null, reading = book.id) }
-            // Уже разобрана в этой сессии — второй раз не качаем.
-            if (repository.ephemeralBook(book.id) != null) {
+            // Уже разобрана в этой сессии или лежит в кэше — второй раз не качаем.
+            val cached = repository.loadBook(book.id)?.takeIf { it.chapters.isNotEmpty() }
+            if (cached != null) {
                 markOpened(book.id)
                 _state.update { it.copy(reading = null) }
                 _openAfterDownload.emit(book.id)
@@ -352,6 +353,7 @@ class LibraryViewModel(
                 val onDevice = books
                     .filter { isOnDevice(it, downloaded) }
                     .mapTo(HashSet()) { it.id }
+                val ephemeral = repository.ephemeralIds()
                 val candidates = books
                     .filter { book ->
                         val started = positions[book.id]?.started == true
@@ -359,7 +361,10 @@ class LibraryViewModel(
                         val local = when {
                             book.cloudKey == null -> true
                             // Текст должен быть разобран, иначе отрывок не показать.
-                            book.kind == BookKind.TEXT -> book.id in downloaded
+                            // Книга базы, прочитанная из памяти, тоже считается
+                            // готовой: её текст уже разобран, просто не на диске.
+                            book.kind == BookKind.TEXT ->
+                                book.id in downloaded || book.id in ephemeral
                             // Аудиокнигу можно слушать онлайн — она не обязана быть скачана.
                             else -> true
                         }

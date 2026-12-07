@@ -169,6 +169,11 @@ fun MyBooksScreen(
                 viewModel.markOpened(book.id)
                 onOpenAudio(book.id)
             }
+            // Книга базы читается из памяти, а не скачивается в библиотеку.
+            book.cloudKey == ru.vtext.app.data.SCHOOL_LIBRARY_PUBLIC_KEY -> {
+                viewModel.markOpened(book.id)
+                viewModel.readFromCloud(book)
+            }
             state.isLocal(book) -> {
                 viewModel.markOpened(book.id)
                 onOpenText(book.id)
