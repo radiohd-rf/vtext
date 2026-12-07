@@ -23,6 +23,7 @@ import ru.vtext.app.data.AudioProgressStore
 import ru.vtext.app.data.AudioRepository
 import ru.vtext.app.data.BookFlags
 import ru.vtext.app.data.BookFlagsStore
+import ru.vtext.app.data.SCHOOL_LIBRARY_PUBLIC_KEY
 import ru.vtext.app.data.BookRepository
 import ru.vtext.app.data.BookDownloads
 import ru.vtext.app.data.BookStatus
@@ -113,12 +114,21 @@ data class LibraryUiState(
     /** Личная полка: локальные книги и добавленные из каталога. */
     val myBooks: List<Book>
         get() = books
-            .filter { isMine(it) }
+            .filter { book ->
+                if (book.cloudKey == SCHOOL_LIBRARY_PUBLIC_KEY) {
+                    // Школьная программа — только если уже начали читать.
+                    positions[book.id]?.started == true
+                } else {
+                    isMine(book)
+                }
+            }
             .sortedWith(sort.comparator(flags))
 
-    /** Облачный каталог: всё, что пришло из подключённых папок. */
+    /** Облачный каталог: подключённые папки, кроме встроенной школьной. */
     val catalogBooks: List<Book>
-        get() = books.filter { it.cloudKey != null }
+        get() = books.filter {
+            it.cloudKey != null && it.cloudKey != SCHOOL_LIBRARY_PUBLIC_KEY
+        }
 
     /** Книги после поиска, фильтра и сортировки — то, что видно в списке. */
     val visibleBooks: List<Book>
@@ -264,7 +274,11 @@ class LibraryViewModel(
                 // Один раз после обновления: всё, что уже было в библиотеке,
                 // считаем добавленным в «Мои книги».
                 bookFlagsStore.migrateMyBooksOnce(
-                    books.filter { it.cloudKey != null }.map { it.id },
+                    books.filter { it.cloudKey != null && it.cloudKey != SCHOOL_LIBRARY_PUBLIC_KEY }
+                        .map { it.id },
+                )
+                bookFlagsStore.unmarkSchoolBooksOnce(
+                    books.filter { it.cloudKey == SCHOOL_LIBRARY_PUBLIC_KEY }.map { it.id },
                 )
                 val ids = books.mapTo(HashSet()) { it.id }
                 val downloaded = repository.downloadedTextIds(books)
@@ -296,7 +310,10 @@ class LibraryViewModel(
                         // книга из каталога, которую слушали/читали, тоже попадает сюда.
                         // `started` — страховка для старых установок, где прогресс есть,
                         // а метки открытия ещё не было.
-                        (opened || started) && local
+                        // Для школьной программы нужен именно прогресс чтения,
+                        // а не просто отметка «открыта».
+                        val school = book.cloudKey == SCHOOL_LIBRARY_PUBLIC_KEY
+                        (!school || started) && (opened || started) && local
                     }
                     .sortedByDescending {
                         (flags[it.id]?.lastOpenedAt ?: 0L).takeIf { at -> at > 0L }

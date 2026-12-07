@@ -58,6 +58,7 @@ import kotlinx.coroutines.delay
 import ru.vtext.app.R
 import ru.vtext.app.VtextApp
 import ru.vtext.app.data.AuthorApi
+import ru.vtext.app.data.SCHOOL_LIBRARY_PUBLIC_KEY
 import ru.vtext.app.domain.model.Book
 import ru.vtext.app.domain.model.BookKind
 import ru.vtext.app.ui.components.BookCover
@@ -422,6 +423,15 @@ private fun SearchResultRow(book: Book, onClick: () -> Unit) {
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+        }
+        // Книга из встроенной школьной библиотеки: явная кнопка запуска чтения.
+        if (book.cloudKey == SCHOOL_LIBRARY_PUBLIC_KEY) {
+            TextButton(
+                onClick = onClick,
+                contentPadding = PaddingValues(horizontal = 12.dp),
+            ) {
+                Text(stringResource(R.string.player_open_reader))
             }
         }
     }

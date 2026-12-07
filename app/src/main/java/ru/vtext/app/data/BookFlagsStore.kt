@@ -82,6 +82,16 @@ class BookFlagsStore(context: Context) {
      * библиотека, поэтому все существующие облачные книги считаем добавленными.
      * Новые книги из каталога после миграции требуют явного добавления.
      */
+    /**
+     * Встроенная школьная библиотека не должна лежать на личной полке:
+     * книги из неё появляются в «Моих книгах» только когда их начали читать.
+     */
+    fun unmarkSchoolBooksOnce(bookIds: Collection<String>) {
+        if (prefs.getBoolean("school_unmined", false)) return
+        bookIds.forEach { setInMyBooks(it, false) }
+        prefs.edit().putBoolean("school_unmined", true).apply()
+    }
+
     fun migrateMyBooksOnce(bookIds: Collection<String>) {
         if (prefs.getBoolean(MINE_MIGRATED, false)) return
         val editor = prefs.edit()
