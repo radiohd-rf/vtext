@@ -11,10 +11,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -78,6 +84,40 @@ fun BookPreviewScreen(
                         iconRes = R.drawable.ic_back_circle,
                         contentDescription = stringResource(R.string.back),
                     )
+                },
+                actions = {
+                    val target = book
+                    if (target != null && target.cloudKey != null) {
+                        val inMine = state.flags[target.id]?.inMyBooks == true
+                        val local = state.isLocal(target)
+                        val downloading = state.textDownloads[target.id] != null
+                        when {
+                            !inMine -> IconButton(onClick = { viewModel.addToMyBooks(target) }) {
+                                Icon(
+                                    Icons.Default.Add,
+                                    contentDescription = stringResource(R.string.book_preview_add),
+                                )
+                            }
+                            downloading -> IconButton(onClick = {}) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.height(20.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            }
+                            !local -> IconButton(onClick = { viewModel.downloadText(target) }) {
+                                Icon(
+                                    Icons.Default.Download,
+                                    contentDescription = stringResource(R.string.book_preview_download),
+                                )
+                            }
+                            else -> Icon(
+                                Icons.Default.Check,
+                                contentDescription = stringResource(R.string.book_preview_downloaded),
+                                modifier = Modifier.padding(end = 16.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -144,6 +184,9 @@ fun BookPreviewScreen(
                 }
                 Spacer(Modifier.height(28.dp))
                 when {
+                    state.reading == book.id -> {
+                        CircularProgressIndicator()
+                    }
                     download?.failed == true -> {
                         Text(
                             text = download.error ?: stringResource(R.string.data_load_error),
@@ -204,10 +247,15 @@ private fun startReading(
     onListenAudio: (String) -> Unit,
 ) {
     viewModel.markOpened(book.id)
-    // Книга школьной базы после нажатия «Читать» становится «моей»:
-    // она уже скачивается на устройство и должна быть в «Моих книгах».
+    // Книга школьной базы читается из памяти: на диск не сохраняется,
+    // на полку попадает только по кнопке «+».
     if (book.cloudKey == SCHOOL_LIBRARY_PUBLIC_KEY) {
-        viewModel.addToMyBooks(book)
+        if (state.isLocal(book)) {
+            onReadText(book.id)
+        } else {
+            viewModel.readFromCloud(book)
+        }
+        return
     }
     when {
         book.kind == BookKind.AUDIO -> onListenAudio(book.id)

@@ -110,6 +110,8 @@ data class LibraryUiState(
     /** Загрузка модели OCR: 0…1, null — не качаем. */
     val ocrDownload: Float? = null,
     val ocrError: String? = null,
+    /** Книга базы загружается в память прямо сейчас (id). */
+    val reading: String? = null,
 ) {
     /** Личная полка: локальные книги и добавленные из каталога. */
     val myBooks: List<Book>
@@ -207,6 +209,50 @@ class LibraryViewModel(
     private val _state = MutableStateFlow(LibraryUiState())
     val state: StateFlow<LibraryUiState> = _state.asStateFlow()
 
+    /**
+     * Читает облачную книгу без сохранения в библиотеку: EPUB качается
+     * во временный кэш, разбирается и остаётся в памяти; папка книги
+     * по-прежнему содержит только meta.json, а прогресс, цитаты и закладки
+     * сохраняются как обычно.
+     */
+    fun readFromCloud(book: Book) {
+        viewModelScope.launch {
+            val key = book.cloudKey ?: return@launch
+            val path = book.cloudPath ?: return@launch
+            _state.update { it.copy(error = null, reading = book.id) }
+            // Уже разобрана в этой сессии — второй раз не качаем.
+            if (repository.ephemeralBook(book.id) != null) {
+                markOpened(book.id)
+                _state.update { it.copy(reading = null) }
+                _openAfterDownload.emit(book.id)
+                return@launch
+            }
+            val temp = java.io.File(context.cacheDir, "read-${book.id}.epub")
+            var ready = false
+            try {
+                val client = ru.vtext.app.data.YandexDiskClient()
+                client.downloadTo(key, path, temp)
+                val parsed = repository.parseEphemeral(book, temp)
+                if (parsed == null) {
+                    _state.update { it.copy(error = "Не удалось прочитать книгу") }
+                    return@launch
+                }
+                ready = true
+                markOpened(book.id)
+                _openAfterDownload.emit(book.id)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                _state.update { it.copy(error = error.message ?: "Не удалось скачать книгу") }
+            } finally {
+                // Удачный файл оставляем в кэше: если процесс умрёт, книгу
+                // можно открыть заново без сети (библиотеку он не занимает).
+                if (!ready) temp.delete()
+                _state.update { it.copy(reading = null) }
+            }
+        }
+    }
+
     /** Книгу открыть сразу после того, как она скачается (тап по облачной карточке). */
     private val pendingOpen = mutableSetOf<String>()
     private val _openAfterDownload = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -281,6 +327,7 @@ class LibraryViewModel(
                 // до появления флага, и книги каталога с прогрессом.
                 val initialFlags = bookFlagsStore.all()
                 val startedWithoutFlag = books.filter { book ->
+                    if (book.cloudKey == SCHOOL_LIBRARY_PUBLIC_KEY) return@filter false
                     val flags = initialFlags[book.id]
                     val active = positions[book.id]?.started == true ||
                         (flags?.lastOpenedAt ?: 0L) > 0L
@@ -316,11 +363,14 @@ class LibraryViewModel(
                             // Аудиокнигу можно слушать онлайн — она не обязана быть скачана.
                             else -> true
                         }
+                        // «Мои книги» — это личная полка: книга базы попадает сюда
+                        // только по кнопке «+» на превью, даже если её уже читали.
+                        val mine = book.cloudKey == null || flags[book.id]?.inMyBooks == true
                         // «Недавно открытые» — про активность, а не про полку:
                         // книга из каталога, которую слушали/читали, тоже попадает сюда.
                         // `started` — страховка для старых установок, где прогресс есть,
                         // а метки открытия ещё не было.
-                        (opened || started) && local
+                        mine && (opened || started) && local
                     }
                     .sortedByDescending {
                         (flags[it.id]?.lastOpenedAt ?: 0L).takeIf { at -> at > 0L }

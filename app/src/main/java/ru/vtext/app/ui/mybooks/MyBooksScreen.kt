@@ -235,6 +235,7 @@ fun MyBooksScreen(
                 },
                 onOpenAll = { onOpenMyBooksList("all") },
                 onOpenDevice = { onOpenMyBooksList("device") },
+                onOpenBase = { onOpenMyBooksList("base") },
                 onAddBook = { showAddSheet = true },
             )
         }
@@ -319,6 +320,7 @@ private fun MyBooksContent(
     onContinueAudio: (Book) -> Unit,
     onOpenAll: () -> Unit,
     onOpenDevice: () -> Unit,
+    onOpenBase: () -> Unit,
     onAddBook: () -> Unit,
 ) {
     val open = state.openBook
@@ -387,6 +389,15 @@ private fun MyBooksContent(
                     title = stringResource(R.string.my_books_all),
                     count = state.myBooks.size,
                     onClick = onOpenAll,
+                )
+            }
+            item(key = "base") {
+                CountRow(
+                    title = stringResource(R.string.my_books_base),
+                    count = state.myBooks.count {
+                        it.cloudKey == ru.vtext.app.data.SCHOOL_LIBRARY_PUBLIC_KEY
+                    },
+                    onClick = onOpenBase,
                 )
             }
             item(key = "device") {

@@ -370,7 +370,7 @@ def work_description(author: str, title: str) -> str:
         return {"description": best}
 
     data = cached(
-        "desc_" + re.sub(r"[^\w]+", "_", title)[:100] + ".json",
+        "desc_" + re.sub(r"[^\w]+", "_", (surname + "_" + title))[:100] + ".json",
         lambda value: isinstance(value, dict) and "description" in value,
         fetch,
     )

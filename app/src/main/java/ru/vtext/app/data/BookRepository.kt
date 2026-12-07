@@ -245,6 +245,36 @@ class BookRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Читает EPUB из временного файла и держит книгу только в памяти:
+     * на диск ничего не пишется, цитаты/заметки/закладки живут отдельно
+     * по id книги и сохраняются как обычно.
+     */
+    suspend fun parseEphemeral(book: Book, epub: File): Book? = withContext(Dispatchers.IO) {
+        val assets = File(context.cacheDir, "ephemeral-assets").apply { mkdirs() }
+        val parsed = runCatching {
+            parsers.getValue(BookFormat.EPUB).parse(epub, book.title, book.preset, assets)
+        }.getOrNull() ?: return@withContext null
+        val ready = book.copy(
+            chapters = parsed.chapters,
+            chapterCount = parsed.chapters.size,
+            description = parsed.description ?: book.description,
+        )
+        cache[ready.id] = ready
+        ready
+    }
+
+    /** Забывает книгу, прочитанную из памяти (например, при удалении). */
+    fun forgetEphemeral(bookId: String) {
+        File(context.cacheDir, "read-$bookId.epub").delete()
+        val cached = cache[bookId] ?: return
+        if (!File(root, bookId).isDirectory) cache.remove(bookId)
+    }
+
+    /** Книга, уже разобранная в этой сессии из памяти (на диске её нет). */
+    fun ephemeralBook(bookId: String): Book? =
+        cache[bookId]?.takeIf { it.chapters.isNotEmpty() && !File(root, bookId).isDirectory }
+
     /** «Ф_М_Достоевский_-_Белые_ночи.epub» → («Белые ночи», «Ф. М. Достоевский»). */
     private fun cloudNameParts(fileName: String): Pair<String, String?> {
         val base = fileName.substringBeforeLast('.')
@@ -443,6 +473,7 @@ class BookRepository(private val context: Context) {
         File(dir, "book.epub").delete()
         File(dir, "epub.version").delete()
         File(dir, "epub-assets").deleteRecursively()
+        File(context.cacheDir, "read-$bookId.epub").delete()
         val updated = meta.copy(chapterCount = 0, noText = false)
         writeMeta(dir, updated)
         cache.remove(bookId)
@@ -660,6 +691,15 @@ class BookRepository(private val context: Context) {
             val useCache = cachedChapters != null &&
                 cachedVersion == SEGMENT_VERSION &&
                 !needsCompile
+            // Книга базы, прочитанная из памяти: в папке только meta.json,
+            // а сам EPUB лежит во временном кэше. Его и разбираем.
+            if (!useCache && source == null) {
+                val cachedEpub = File(context.cacheDir, "read-$id.epub")
+                if (format == BookFormat.EPUB && cachedEpub.isFile) {
+                    return@withLock parseEphemeral(meta, cachedEpub)
+                }
+                return@withLock null
+            }
             val chapters = if (useCache) {
                 cachedChapters
             } else {
@@ -777,6 +817,7 @@ class BookRepository(private val context: Context) {
             }
         }
         File(root, id).deleteRecursively()
+        File(context.cacheDir, "read-$id.epub").delete()
         cache.remove(id)
         Unit
     }

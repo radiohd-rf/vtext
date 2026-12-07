@@ -478,13 +478,25 @@ class CloudLibraryRepository(
         existing: Book,
         item: CloudTextBook,
     ): Boolean {
+        val catalogDescription = descriptionsFor(connection)[item.name]
+            ?.takeIf { it.isNotBlank() }
         val modifiedKnown = !item.modified.isNullOrBlank()
         val sameFile = modifiedKnown &&
             existing.cloudSize == item.sizeBytes &&
             existing.cloudModified == item.modified
+        val descriptionChanged = catalogDescription != null &&
+            catalogDescription != existing.description
         if (sameFile) {
-            if (existing.cloudMissing) {
-                books.saveMeta(existing.copy(cloudMissing = false))
+            // Даже при неизменном файле подтягиваем свежее описание из каталога
+            // (например, если в catalog.json исправили автора).
+            if (existing.cloudMissing || descriptionChanged) {
+                books.saveMeta(
+                    existing.copy(
+                        cloudMissing = false,
+                        description = catalogDescription ?: existing.description,
+                    ),
+                )
+                return descriptionChanged
             }
             return false
         }
@@ -498,9 +510,10 @@ class CloudLibraryRepository(
                     cloudSize = item.sizeBytes,
                     cloudModified = item.modified,
                     cloudMissing = false,
+                    description = catalogDescription ?: existing.description,
                 ),
             )
-            return false
+            return descriptionChanged
         }
         // Книга ещё не скачана — обновляем только карточку в библиотеке.
         if (!local) {
@@ -508,8 +521,7 @@ class CloudLibraryRepository(
                 existing.copy(
                     // Название не перезаписываем именем файла: у старых
                     // карточек его уже починил BookRepository.repairCloudTitles.
-                    description = existing.description
-                        ?: descriptionsFor(connection)[item.name],
+                    description = catalogDescription ?: existing.description,
                     format = format,
                     cloudSize = item.sizeBytes,
                     cloudModified = item.modified,
@@ -531,6 +543,7 @@ class CloudLibraryRepository(
                     cloudKey = connection.publicKey,
                     cloudPath = item.path,
                     cloudMissing = false,
+                    description = catalogDescription ?: updated.description,
                     cloudSize = item.sizeBytes,
                     cloudModified = item.modified,
                 ),

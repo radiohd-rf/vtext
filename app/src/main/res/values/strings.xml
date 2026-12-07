@@ -82,6 +82,7 @@
     <string name="open_book_title">Открытая книга</string>
     <string name="recently_opened">Недавно открытые</string>
     <string name="my_books_all">Все мои книги</string>
+    <string name="my_books_base">Книги из базы</string>
     <string name="my_books_on_device">Сохранены на устройстве</string>
     <string name="my_books_device_badge">на устройстве</string>
     <string name="open_book_no_excerpt">Продолжите чтение — здесь появится отрывок</string>
@@ -354,6 +355,9 @@
     <string name="search_section_works">Произведения</string>
     <string name="author_works_shown">Показаны первые %1$d</string>
     <string name="data_load_error">Не удалось загрузить данные. Проверьте связь.</string>
+    <string name="book_preview_add">В мою библиотеку</string>
+    <string name="book_preview_download">Скачать на устройство</string>
+    <string name="book_preview_downloaded">Скачано</string>
     <string name="book_preview_title">Книга</string>
     <string name="book_preview_read">Читать</string>
     <string name="book_preview_listen">Слушать</string>

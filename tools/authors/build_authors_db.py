@@ -517,6 +517,11 @@ def main() -> int:
             title = strip_disambiguation(wiki)
         if not title:
             continue
+        # В Wikidata есть элементы для подстраниц Викитеки («…/Глава III»):
+        # это не отдельные произведения, а главы книги. В справочнике они
+        # давали десятки «Капитанских дочек» с подписью «Глава N».
+        if "/" in title or "/" in wiki:
+            continue
         year = claim_time_year(entity, "P577")
         genres = [
             genre_labels.get(value.get("id"), value.get("id"))

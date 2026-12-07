@@ -63,6 +63,7 @@ fun MyBooksListScreen(
     val viewModel = rememberLibraryViewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val onlyDevice = filter == "device"
+    val onlyBase = filter == "base"
     val snackbarHostState = remember { SnackbarHostState() }
 
     var actionBook by remember { mutableStateOf<Book?>(null) }
@@ -82,10 +83,12 @@ fun MyBooksListScreen(
         viewModel.dismissError()
     }
 
-    val books = if (onlyDevice) {
-        state.myBooks.filter { it.id in state.onDevice }
-    } else {
-        state.myBooks
+    val books = when {
+        onlyBase -> state.myBooks.filter {
+            it.cloudKey == ru.vtext.app.data.SCHOOL_LIBRARY_PUBLIC_KEY
+        }
+        onlyDevice -> state.myBooks.filter { it.id in state.onDevice }
+        else -> state.myBooks
     }
 
     fun open(book: Book) {
@@ -93,6 +96,9 @@ fun MyBooksListScreen(
         when {
             book.kind == BookKind.AUDIO -> onOpenAudio(book.id)
             state.isLocal(book) -> onOpenText(book.id)
+            // Книги школьной базы читаются из памяти, без сохранения на диск.
+            book.cloudKey == ru.vtext.app.data.SCHOOL_LIBRARY_PUBLIC_KEY ->
+                viewModel.readFromCloud(book)
             else -> viewModel.downloadText(book, openWhenDone = true)
         }
     }
@@ -104,8 +110,11 @@ fun MyBooksListScreen(
                 title = {
                     Text(
                         text = stringResource(
-                            if (onlyDevice) R.string.my_books_on_device
-                            else R.string.my_books_all,
+                            when {
+                                onlyBase -> R.string.my_books_base
+                                onlyDevice -> R.string.my_books_on_device
+                                else -> R.string.my_books_all
+                            },
                         ),
                         style = MaterialTheme.typography.headlineSmall,
                     )
