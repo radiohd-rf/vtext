@@ -463,12 +463,13 @@ private fun PlayerIconButton(
     description: String,
     onClick: () -> Unit,
     active: Boolean = false,
+    iconSize: androidx.compose.ui.unit.Dp = 20.dp,
 ) {
     IconButton(onClick = onClick, modifier = Modifier.size(36.dp)) {
         Icon(
             imageVector = icon,
             contentDescription = description,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(iconSize),
             tint = if (active) {
                 MaterialTheme.colorScheme.primary
             } else {
@@ -633,6 +634,7 @@ private fun PlayerControls(
                         description = stringResource(R.string.sheet_sleep_title),
                         onClick = onSleep,
                         active = player.sleepUntilChapterEnd,
+                        iconSize = 24.dp,
                     )
                 }
             }

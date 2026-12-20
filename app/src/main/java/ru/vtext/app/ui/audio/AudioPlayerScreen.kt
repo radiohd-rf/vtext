@@ -361,7 +361,7 @@ fun AudioPlayerScreen(
                                 else -> Icon(
                                     Icons.Default.Alarm,
                                     contentDescription = "Сон",
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(22.dp),
                                 )
                             }
                         },
