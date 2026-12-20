@@ -275,6 +275,49 @@ class BookRepository(private val context: Context) {
         book.kind == BookKind.TEXT && book.chapters.isNotEmpty() &&
             !hasReadableContent(book) && !hasSourceFile(book)
 
+    /** Временная копия EPUB книги, прочитанной из памяти (лежит в cacheDir). */
+    data class CachedRead(
+        val bookId: String,
+        val title: String,
+        val coverPath: String?,
+        val bytes: Long,
+    )
+
+    /**
+     * Кэш книг, прочитанных из памяти: что лежит в `cacheDir/read-*.epub`.
+     * Осиротевшие файлы (книги уже нет в библиотеке) удаляются сразу.
+     */
+    suspend fun readCacheEntries(): List<CachedRead> = withContext(Dispatchers.IO) {
+        context.cacheDir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("read-") && it.name.endsWith(".epub") }
+            .orEmpty()
+            .mapNotNull { file ->
+                val id = file.name.removePrefix("read-").removeSuffix(".epub")
+                val dir = File(root, id)
+                val meta = readMeta(dir)
+                if (meta == null) {
+                    file.delete()
+                    null
+                } else {
+                    CachedRead(id, meta.title, coverFile(dir)?.absolutePath, file.length())
+                }
+            }
+    }
+
+    /** Удаляет временную копию книги из кэша (сама книга остаётся в библиотеке). */
+    fun deleteReadCache(bookId: String) {
+        forgetEphemeral(bookId)
+    }
+
+    /** Удаляет весь кэш прочитанных из памяти книг. */
+    fun clearReadCache() {
+        context.cacheDir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("read-") && it.name.endsWith(".epub") }
+            ?.forEach { file ->
+                forgetEphemeral(file.name.removePrefix("read-").removeSuffix(".epub"))
+            }
+    }
+
     /** id книг, которые читаются из памяти (разобраны в сессии или лежат в кэше). */
     fun ephemeralIds(): Set<String> {
         val result = cache.values.filter { isEphemeral(it) }.mapTo(HashSet()) { it.id }

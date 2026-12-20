@@ -242,14 +242,19 @@
     <string name="player_settings_rewind_section">Перемотка</string>
     <string name="storage_section">Хранилище</string>
     <string name="storage_free_up">Освободить место</string>
-    <string name="downloads_title">Скачанные аудиокниги</string>
+    <string name="downloads_title">Освободить место</string>
     <string name="downloads_empty">Пока ничего не скачано</string>
     <string name="downloads_row_details">%1$d гл. · %2$s</string>
     <string name="downloads_delete_all">Удалить всё · %1$s</string>
     <string name="downloads_delete_title">Удалить скачанное?</string>
     <string name="downloads_delete_message">Файлы книги «%1$s» (%2$s) будут удалены с устройства. Онлайн-прослушивание останется доступным.</string>
-    <string name="downloads_delete_all_title">Удалить все скачанные аудиокниги?</string>
-    <string name="downloads_delete_all_message">Освободится %1$s. Онлайн-прослушивание останется доступным.</string>
+    <string name="downloads_delete_all_title">Удалить всё с устройства?</string>
+    <string name="downloads_delete_all_message">Освободится %1$s. Скачанные аудиокниги и кэш книг будут удалены; онлайн-прослушивание и чтение из облака останутся доступны.</string>
+    <string name="downloads_section_audio">Аудиокниги</string>
+    <string name="downloads_section_reads">Кэш прочитанных книг</string>
+    <string name="downloads_read_details">EPUB · %1$s</string>
+    <string name="downloads_read_delete_title">Удалить книгу из кэша?</string>
+    <string name="downloads_read_delete_message">Временная копия книги «%1$s» (%2$s) будет удалена. Книга останется в библиотеке и скачается заново при чтении.</string>
 
     <string name="player_settings_seconds">сек</string>
     <string name="player_settings_less">Уменьшить интервал на 5 секунд</string>

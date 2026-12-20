@@ -70,7 +70,8 @@ fun AudioPlayerSettingsScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         scope.launch {
             totalBytes = runCatching {
-                container.audioDownloads.downloadedBooks().sumOf { it.bytes }
+                container.audioDownloads.downloadedBooks().sumOf { it.bytes } +
+                    container.repository.readCacheEntries().sumOf { it.bytes }
             }.getOrDefault(0L)
         }
     }

@@ -4,7 +4,6 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,12 +19,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -35,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,27 +54,38 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import ru.vtext.app.R
-import ru.vtext.app.ui.components.CircleArrowButton
 import ru.vtext.app.VtextApp
 import ru.vtext.app.data.AudioDownloadManager
+import ru.vtext.app.data.BookRepository
+import ru.vtext.app.ui.components.CircleArrowButton
 
 /**
- * «Освободить место»: какие аудиокниги лежат на устройстве, сколько занимают
- * и удаление по одной или сразу все.
+ * «Освободить место»: скачанные аудиокниги и кэш книг, прочитанных из памяти
+ * (EPUB во временной папке). Показывает, сколько занимает каждая запись,
+ * и удаляет по одной или всё сразу.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    val downloads = (context.applicationContext as VtextApp).container.audioDownloads
+    val container = (context.applicationContext as VtextApp).container
+    val downloads = container.audioDownloads
+    val repository = container.repository
     val scope = rememberCoroutineScope()
 
-    var books by remember { mutableStateOf<List<AudioDownloadManager.DownloadedBook>?>(null) }
-    var pendingDelete by remember { mutableStateOf<AudioDownloadManager.DownloadedBook?>(null) }
+    var audioBooks by remember {
+        mutableStateOf<List<AudioDownloadManager.DownloadedBook>?>(null)
+    }
+    var cachedReads by remember {
+        mutableStateOf<List<BookRepository.CachedRead>?>(null)
+    }
+    var pendingAudio by remember { mutableStateOf<AudioDownloadManager.DownloadedBook?>(null) }
+    var pendingRead by remember { mutableStateOf<BookRepository.CachedRead?>(null) }
     var confirmAll by remember { mutableStateOf(false) }
 
     suspend fun reload() {
-        books = downloads.downloadedBooks()
+        audioBooks = downloads.downloadedBooks()
+        cachedReads = repository.readCacheEntries()
     }
 
     LaunchedEffect(Unit) { reload() }
@@ -98,17 +108,24 @@ fun DownloadsScreen(onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        val list = books
+        val audio = audioBooks
+        val reads = cachedReads
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
             when {
-                list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                audio == null || reads == null -> Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
                     CircularProgressIndicator()
                 }
-                list.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                audio.isEmpty() && reads.isEmpty() -> Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
                         text = stringResource(R.string.downloads_empty),
                         style = MaterialTheme.typography.bodyMedium,
@@ -117,15 +134,45 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 }
                 else -> {
                     LazyColumn(Modifier.weight(1f)) {
-                        items(list, key = { it.bookId }) { book ->
-                            DownloadedRow(
-                                book = book,
-                                onDelete = { pendingDelete = book },
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        if (audio.isNotEmpty()) {
+                            item(key = "section_audio") {
+                                SectionHeader(stringResource(R.string.downloads_section_audio))
+                            }
+                            items(audio, key = { "audio_${it.bookId}" }) { book ->
+                                StorageRow(
+                                    title = book.title,
+                                    coverPath = book.coverPath,
+                                    details = stringResource(
+                                        R.string.downloads_row_details,
+                                        book.tracks,
+                                        formatBytes(book.bytes),
+                                    ),
+                                    isAudio = true,
+                                    onDelete = { pendingAudio = book },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }
+                        if (reads.isNotEmpty()) {
+                            item(key = "section_reads") {
+                                SectionHeader(stringResource(R.string.downloads_section_reads))
+                            }
+                            items(reads, key = { "read_${it.bookId}" }) { entry ->
+                                StorageRow(
+                                    title = entry.title,
+                                    coverPath = entry.coverPath,
+                                    details = stringResource(
+                                        R.string.downloads_read_details,
+                                        formatBytes(entry.bytes),
+                                    ),
+                                    isAudio = false,
+                                    onDelete = { pendingRead = entry },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
                         }
                     }
-                    val total = list.sumOf { it.bytes }
+                    val total = audio.sumOf { it.bytes } + reads.sumOf { it.bytes }
                     Button(
                         onClick = { confirmAll = true },
                         modifier = Modifier
@@ -149,9 +196,9 @@ fun DownloadsScreen(onBack: () -> Unit) {
         }
     }
 
-    pendingDelete?.let { book ->
+    pendingAudio?.let { book ->
         AlertDialog(
-            onDismissRequest = { pendingDelete = null },
+            onDismissRequest = { pendingAudio = null },
             title = { Text(stringResource(R.string.downloads_delete_title)) },
             text = {
                 Text(
@@ -164,7 +211,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    pendingDelete = null
+                    pendingAudio = null
                     scope.launch {
                         downloads.removeAll(book.bookId)
                         reload()
@@ -174,7 +221,39 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
+                TextButton(onClick = { pendingAudio = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    pendingRead?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { pendingRead = null },
+            title = { Text(stringResource(R.string.downloads_read_delete_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.downloads_read_delete_message,
+                        entry.title,
+                        formatBytes(entry.bytes),
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingRead = null
+                    scope.launch {
+                        repository.deleteReadCache(entry.bookId)
+                        reload()
+                    }
+                }) {
+                    Text(stringResource(R.string.delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRead = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             },
@@ -182,7 +261,8 @@ fun DownloadsScreen(onBack: () -> Unit) {
     }
 
     if (confirmAll) {
-        val total = books?.sumOf { it.bytes } ?: 0L
+        val total = (audioBooks.orEmpty().sumOf { it.bytes } +
+            cachedReads.orEmpty().sumOf { it.bytes })
         AlertDialog(
             onDismissRequest = { confirmAll = false },
             title = { Text(stringResource(R.string.downloads_delete_all_title)) },
@@ -195,7 +275,8 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 TextButton(onClick = {
                     confirmAll = false
                     scope.launch {
-                        books.orEmpty().forEach { downloads.removeAll(it.bookId) }
+                        audioBooks.orEmpty().forEach { downloads.removeAll(it.bookId) }
+                        repository.clearReadCache()
                         reload()
                     }
                 }) {
@@ -212,8 +293,21 @@ fun DownloadsScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun DownloadedRow(
-    book: AudioDownloadManager.DownloadedBook,
+private fun SectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 2.dp),
+    )
+}
+
+@Composable
+private fun StorageRow(
+    title: String,
+    coverPath: String?,
+    details: String,
+    isAudio: Boolean,
     onDelete: () -> Unit,
 ) {
     Row(
@@ -223,22 +317,18 @@ private fun DownloadedRow(
             .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(book.coverPath)
+        Cover(coverPath, isAudio)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                text = book.title,
+                text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(3.dp))
             Text(
-                text = stringResource(
-                    R.string.downloads_row_details,
-                    book.tracks,
-                    formatBytes(book.bytes),
-                ),
+                text = details,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -254,7 +344,7 @@ private fun DownloadedRow(
 }
 
 @Composable
-private fun Cover(path: String?) {
+private fun Cover(path: String?, isAudio: Boolean) {
     val bitmap = remember(path) {
         path?.let { runCatching { BitmapFactory.decodeFile(it)?.asImageBitmap() }.getOrNull() }
     }
@@ -274,7 +364,8 @@ private fun Cover(path: String?) {
             )
         } else {
             Icon(
-                Icons.Default.Headphones,
+                if (isAudio) Icons.Default.Headphones
+                else Icons.AutoMirrored.Filled.MenuBook,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.size(20.dp),
